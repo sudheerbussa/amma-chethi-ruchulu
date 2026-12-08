@@ -620,6 +620,19 @@
       #sessionUser { font-size: 0.78rem; opacity: 0.75; margin-bottom: 0.75rem; }
       #msg { flex: 1 1 100%; text-align: right; }
       [hidden] { display: none !important; }
+      .mt-result { margin-top: 0.75rem; padding: 0.75rem; border: 1px solid var(--line); border-radius: 10px; background: #fbfdfc; }
+      .mt-head { font-weight: 700; font-size: 0.95rem; margin-bottom: 0.6rem; }
+      .mt-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.5rem; }
+      .mt-tile { border: 1px solid var(--line); border-radius: 10px; padding: 0.5rem 0.25rem; text-align: center; background: var(--panel); }
+      .mt-tile b { display: block; font-size: 1.35rem; line-height: 1.2; }
+      .mt-tile span { font-size: 0.78rem; color: var(--muted); }
+      .mt-tile.bad b { color: var(--danger); }
+      .mt-tile.good b { color: var(--ok); }
+      .mt-failures { margin-top: 0.6rem; padding: 0.55rem 0.7rem; border-radius: 8px; background: var(--rose-soft); color: var(--danger); font-size: 0.88rem; }
+      .mt-failures div + div { margin-top: 0.3rem; }
+      .mt-details { margin-top: 0.7rem; }
+      .mt-details > summary { cursor: pointer; font-size: 0.85rem; color: var(--muted); }
+      .mt-details pre { white-space: pre-wrap; word-break: break-all; max-height: 20rem; overflow: auto; font-size: 0.74rem; }
 
       /* —— Mobile: off-canvas drawer (sidebar out of document flow) —— */
       @media (max-width: 900px) {
@@ -2041,8 +2054,8 @@
         <section data-panel="customers" hidden>
           <div class="panel" id="marketingCard">
             <h2>Send WhatsApp template</h2>
-            <p class="sub">Approved templates work outside the 24-hour window. Audience includes only customers with a previous order or inbound interaction with Food/Fresh, deduplicated by phone. Staff and opt-outs are excluded. Prior interaction is not marketing consent: send only where you have permission.</p>
-            <div class="toolbar"><button class="btn ghost" type="button" id="mtRefresh">Refresh templates & campaigns</button></div>
+            <p class="sub">Send an approved template to customers, even outside the 24-hour window. Audience: Food + Fresh customers (each phone once); staff and opt-outs are left out. Send only to people who have agreed to receive offers.</p>
+            <div class="toolbar"><button class="btn ghost" type="button" id="mtRefresh">Refresh templates & sends</button></div>
             <label for="mtTemplate">Approved template / language</label><select id="mtTemplate"><option value="">Refresh to load</option></select>
             <pre id="mtPreview" style="white-space:pre-wrap"></pre>
             <div id="mtParams" class="form-grid"></div>
@@ -2063,15 +2076,30 @@
             <div class="toolbar">
               <button class="btn ghost" type="button" id="mtTest">Send test to admin numbers</button>
               <button class="btn" type="button" id="mtSend" disabled>Send to 0 customers</button>
-              <button class="btn ghost" type="button" id="mtNew">New campaign</button>
             </div>
             <p class="msg" id="mtMsg"></p>
-            <label for="mtHistory">Campaign history</label><select id="mtHistory"><option value="">Select campaign</option></select>
-            <div class="toolbar">
-              <button class="btn ghost" type="button" id="mtPause">Pause selected campaign</button>
-              <button class="btn ghost" type="button" id="mtResume">Resume queued recipients only</button>
+            <label for="mtHistory">Recent sends</label><select id="mtHistory"><option value="">Select a send</option></select>
+            <div id="mtProgress" class="mt-result" hidden>
+              <div class="mt-head" id="mtHead"></div>
+              <div class="mt-tiles">
+                <div class="mt-tile"><b id="mtTRecipients">0</b><span>Recipients</span></div>
+                <div class="mt-tile"><b id="mtTDelivered">0</b><span>Delivered</span></div>
+                <div class="mt-tile"><b id="mtTRead">0</b><span>Read</span></div>
+                <div class="mt-tile"><b id="mtTFailed">0</b><span>Failed</span></div>
+              </div>
+              <p class="sub" id="mtWaiting" hidden></p>
+              <div class="mt-failures" id="mtFailures" hidden></div>
+              <div class="toolbar" id="mtControls" style="margin:0.6rem 0 0" hidden>
+                <button class="btn ghost" type="button" id="mtPause" hidden>Pause</button>
+                <button class="btn ghost" type="button" id="mtResume" hidden>Resume remaining</button>
+              </div>
+              <details class="mt-details" id="mtDetails">
+                <summary>Details</summary>
+                <pre id="mtDetailsText"></pre>
+                <p class="sub">Accepted = Meta accepted the message, not yet delivered. Unknown = interrupted or unclear; it is never resent automatically.</p>
+                <div class="toolbar"><button class="btn ghost" type="button" id="mtNew">Start a new send</button></div>
+              </details>
             </div>
-            <pre id="mtProgress" style="white-space:pre-wrap;max-height:24rem;overflow:auto"></pre>
           </div>
 
           <div class="note-box">
@@ -2522,10 +2550,19 @@
           mtEl('Send').textContent='Send to '+r.count+' customers'; mtEl('Send').disabled=mt.busy||!r.count||!mtSelected()?.supported;
         }catch(e){if(seq===mt.previewSeq)mtEl('Count').textContent=e.message;}
       }
+      const MT_STATE = {queued:'Sending…',running:'Sending…',paused:'Paused',halted:'Stopped — see below',completed:'Done'};
+      const mtShort = n => String(n||'').replace(/^acr_fresh_/,'');
+      function mtWhen(d) {
+        if(!d) return '';
+        const p=Object.fromEntries(new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',day:'numeric',month:'short',hour:'numeric',minute:'2-digit',hour12:true}).formatToParts(new Date(d)).map(x=>[x.type,x.value]));
+        return p.day+' '+p.month+' '+p.hour+':'+p.minute+' '+String(p.dayPeriod||'').toLowerCase();
+      }
+      const mtMask = p => String(p||'').replace(/^(\d{4})\d+(\d{3})$/,'$1****$2');
+      const mtFull = d => new Date(d).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST';
       async function mtHistory() {
         const r=await api('/admin/api/marketing/campaigns');
-        const select=mtEl('History'); select.replaceChildren(new Option('Select campaign',''));
-        for(const c of r.campaigns) select.add(new Option((c.mode==='test'?'TEST · ':'')+c.template+' / '+c.language+' · '+c.status+' · '+c.total+' · '+new Date(c.created_at).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST',c.id));
+        const select=mtEl('History'); select.replaceChildren(new Option('Select a send',''));
+        for(const c of r.campaigns) { const o=new Option((c.mode==='test'?'Test':'Campaign')+' · '+mtShort(c.template)+' ('+c.language+') · '+mtWhen(c.created_at)+' · '+c.total+(c.total===1?' recipient':' recipients'),c.id); o.dataset.base=o.text; select.add(o); }
         if(mt.campaign) select.value=mt.campaign;
       }
       async function mtLoad() {
@@ -2535,23 +2572,46 @@
           select.replaceChildren(new Option('Choose a template',''));
           for(const t of mt.templates) {const option=new Option(t.name+' / '+t.language+(t.supported?'':' (unsupported)'),t.id+'|'+t.language);option.disabled=!t.supported;select.add(option);}
           if(mt.templates.some(t=>t.id+'|'+t.language===previous)) select.value=previous;
-          mtRenderTemplate(); mtEl('Msg').textContent=mt.templates.length?'Templates loaded live from Meta.':'No approved Marketing/Utility templates yet; refresh after approval.';
+          mtRenderTemplate(); mtEl('Msg').textContent=mt.templates.length?'Templates loaded.':'No approved templates yet; refresh after Meta approves one.';
         }catch(e){mtEl('Msg').textContent=e.message;}
         await Promise.allSettled([mtPreviewAudience(),mtHistory()]);
         if(mt.campaign) await mtShowCampaign(mt.campaign);
       }
+      function mtRender(c) {
+        const spec=c.spec||{}, counts={delivered:0,read:0,failed:0,...c.counts}, total=c.total||0;
+        const delivered=(counts.delivered||0)+(counts.read||0), failed=counts.failed||0, waiting=Math.max(0,total-delivered-failed);
+        mtEl('Progress').hidden=false;
+        const opt=[...mtEl('History').options].find(o=>o.value===c.id); if(opt&&opt.dataset.base) opt.text=opt.dataset.base.replace(/ · \d+ recipients?$/,'')+' · '+(failed?failed+' failed':delivered+' delivered');
+        mtEl('Head').textContent=[spec.mode==='test'?'Test':'Campaign',spec.name?mtShort(spec.name)+' ('+spec.language+')':'',c.created_at?mtWhen(c.created_at)+' IST':'',MT_STATE[c.status]||c.status].filter(Boolean).join(' · ');
+        mtEl('TRecipients').textContent=total; mtEl('TDelivered').textContent=delivered; mtEl('TRead').textContent=counts.read||0; mtEl('TFailed').textContent=failed;
+        for(const [k,n,cls] of [['TDelivered',delivered,'good'],['TRead',counts.read||0,'good'],['TFailed',failed,'bad']]) mtEl(k).parentElement.classList.toggle(cls,n>0);
+        const w=mtEl('Waiting'); w.hidden=!waiting; w.textContent=waiting?waiting+' still sending or waiting for delivery confirmation.':'';
+        const f=mtEl('Failures'); f.replaceChildren();
+        if(c.status==='halted') { const d=document.createElement('div'); d.textContent='Sending stopped automatically because of a delivery problem. Fix the cause before resuming.'; f.append(d); }
+        for(const r of c.recipients||[]) if(r.status==='failed'||r.status==='unknown') {
+          const d=document.createElement('div');
+          d.textContent=mtMask(r.phone)+' · '+(r.status==='failed'?'Failed':'Not confirmed')+' — '+(r.failure_reason||r.error||(r.status==='unknown'?'Result unclear; it will not be resent automatically.':'No reason given by Meta.'));
+          f.append(d);
+        }
+        f.hidden=!f.childElementCount;
+        const running=['queued','running'].includes(c.status), stopped=['paused','halted'].includes(c.status);
+        mtEl('Pause').hidden=!running; mtEl('Resume').hidden=!stopped; mtEl('Controls').hidden=!running&&!stopped;
+        mtEl('DetailsText').textContent='Campaign ID: '+c.id+'\nStatus: '+c.status+(c.last_error?' · '+c.last_error:'')+'\n'+(c.recipients||[]).map(r=>'\n'+r.phone+' · '+r.status+(r.wamid?'\n  wamid: '+r.wamid:'')+(r.error_code?'\n  Meta code: '+r.error_code:'')+((r.error_message||r.error)?'\n  Meta message: '+(r.error_message||r.error):'')+['sent_at','delivered_at','read_at','failed_at'].filter(k=>r[k]).map(k=>'\n  '+k.replace('_at','')+': '+mtFull(r[k])).join('')).join('\n');
+      }
       async function mtShowCampaign(id) {
-        clearTimeout(mt.timer); mt.campaign=id; if(!id)return;
+        clearTimeout(mt.timer); mt.campaign=id;
+        if(!id) { mtEl('Progress').hidden=true; return; }
         try {
           const c=await api('/admin/api/marketing/campaigns/'+encodeURIComponent(id));
-          mtEl('Progress').textContent='Campaign '+c.id+'\n'+c.status+' · '+c.total+' recipients\n'+Object.entries({sent:0,delivered:0,read:0,failed:0,...c.counts}).map(([k,v])=>k+': '+v).join(' · ')+(c.last_error?'\n'+c.last_error:'')+'\nTimes: IST\n'+c.recipients.map(r=>r.phone+' · '+r.status+(r.wamid?' · '+r.wamid:'')+(r.error_code?' · Meta '+r.error_code:'')+(r.failure_reason?' · '+r.failure_reason:r.error?' · '+r.error:'')+(['sent_at','delivered_at','read_at','failed_at'].filter(k=>r[k]).map(k=>' · '+k+': '+new Date(r[k]).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST').join(''))).join('\n')+'\nAccepted = Meta accepted, not delivery. Unknown = interrupted/ambiguous; never automatically resent.';
+          mtRender(c);
           // Delivery callbacks continue after the send worker completes. Poll while this campaign is visible.
           if(mt.campaign===id && !document.hidden) mt.timer=setTimeout(()=>mtShowCampaign(id),5000);
-        }catch(e){mtEl('Progress').textContent=e.message;}
+        }catch(e){mtEl('Msg').textContent=e.message;}
       }
       async function mtSend(mode) {
         if(mt.busy) return;
         mt.busy=true; mtEl('Test').disabled=true; mtEl('Send').disabled=true;
+        let posted=false;
         try {
           if(!mtEl('Consent').checked) throw new Error('Confirm marketing permission first');
           const body=mtBody(mode);
@@ -2563,20 +2623,21 @@
           const fingerprint=JSON.stringify(body), key='acr_marketing_'+mode;
           let saved; try {saved=JSON.parse(lsGet(key)||'null');}catch{}
           if(!saved||saved.fingerprint!==fingerprint) {saved={id:crypto.randomUUID(),fingerprint};if(!lsSet(key,JSON.stringify(saved)))throw new Error('Browser storage unavailable; cannot safely retain a campaign ID');}
+          posted=true;
           const result=await api(mode==='test'?'/admin/api/marketing/test-send':'/admin/api/marketing/campaigns',{method:'POST',body:JSON.stringify({...body,id:saved.id,expectedCount:count,confirmed:true})});
-          mt.campaign=result.id; lsSet('acr_marketing_last',result.id); mtEl('Msg').textContent='Campaign '+result.id+' recorded. Watch results below. Repeating the same request does not resend completed recipients.';
+          mt.campaign=result.id; lsSet('acr_marketing_last',result.id); mtEl('Msg').textContent=mode==='test'?'Test sent. Results below.':'Campaign started. Results below.';
           await mtHistory(); await mtShowCampaign(result.id);
-        }catch(e){mtEl('Msg').textContent=e.message+' If the request timed out, retry unchanged: its campaign ID is retained.';}
+        }catch(e){mtEl('Msg').textContent=e.message+(posted?' Retrying the same request is safe.':'');}
         finally{mt.busy=false;mtEl('Test').disabled=false;mtEl('Send').disabled=!mt.count||!mtSelected()?.supported;}
       }
       mtEl('Refresh').onclick=mtLoad;
       mtEl('Template').onchange=mtRenderTemplate;
       for(const name of ['Audience','Days','Ordered'])mtEl(name).onchange=mtPreviewAudience;
       mtEl('Test').onclick=()=>mtSend('test');mtEl('Send').onclick=()=>mtSend('audience');
-      mtEl('New').onclick=()=>{if(confirm('Start a new campaign ID? This permits sending identical content again.')){lsSet('acr_marketing_test','');lsSet('acr_marketing_audience','');mtEl('Msg').textContent='New campaign ready. Test first.';}};
+      mtEl('New').onclick=()=>{if(confirm('Start a new send? This lets you send identical content again.')){lsSet('acr_marketing_test','');lsSet('acr_marketing_audience','');mtEl('Msg').textContent='Ready for a new send. Test first.';}};
       mtEl('History').onchange=()=>mtShowCampaign(mtEl('History').value);
-      mtEl('Pause').onclick=async()=>{try{if(!mt.campaign)throw new Error('Select a campaign');await api('/admin/api/marketing/campaigns/'+mt.campaign+'/pause',{method:'POST',body:'{}'});await mtShowCampaign(mt.campaign);}catch(e){mtEl('Msg').textContent=e.message;}};
-      mtEl('Resume').onclick=async()=>{try{if(!mt.campaign)throw new Error('Select a campaign');if(!mtEl('Consent').checked)throw new Error('Confirm marketing permission first');if(!confirm('Resume only queued recipients? Failed/unknown/accepted recipients will NOT be resent. Check account/template errors first.'))return;await api('/admin/api/marketing/campaigns/'+mt.campaign+'/resume',{method:'POST',body:'{"confirmed":true}'});mt.timer=setTimeout(()=>mtShowCampaign(mt.campaign),1000);}catch(e){mtEl('Msg').textContent=e.message;}};
+      mtEl('Pause').onclick=async()=>{try{if(!mt.campaign)throw new Error('Select a send first');await api('/admin/api/marketing/campaigns/'+mt.campaign+'/pause',{method:'POST',body:'{}'});await mtShowCampaign(mt.campaign);}catch(e){mtEl('Msg').textContent=e.message;}};
+      mtEl('Resume').onclick=async()=>{try{if(!mt.campaign)throw new Error('Select a send first');if(!mtEl('Consent').checked)throw new Error('Confirm marketing permission first');if(!confirm('Resume only queued recipients? Failed/unknown/accepted recipients will NOT be resent. Check account/template errors first.'))return;await api('/admin/api/marketing/campaigns/'+mt.campaign+'/resume',{method:'POST',body:'{"confirmed":true}'});mt.timer=setTimeout(()=>mtShowCampaign(mt.campaign),1000);}catch(e){mtEl('Msg').textContent=e.message;}};
 
       function buyListTomorrow() {
         const d = new Date(Date.now() + 5.5 * 3600 * 1000 + 24 * 3600 * 1000);
