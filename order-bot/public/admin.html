@@ -2536,6 +2536,41 @@
           return false;
         }
       }
+      /** Authenticated download (token stays in the Authorization header, never in a URL). */
+      async function downloadAuthed(url, fallbackName) {
+        const res = await fetch(url, { headers: { Authorization: 'Bearer ' + token() } });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.error || res.statusText || 'Download failed');
+        }
+        const cd = res.headers.get('Content-Disposition') || '';
+        const m = /filename="?([^";]+)"?/i.exec(cd);
+        const blob = await res.blob();
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = (m && m[1]) || fallbackName || 'download';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      }
+      /** Poster previews are behind admin auth: fetch with the header and show via a blob URL. */
+      async function loadPosterImage(img, slot, stamp) {
+        const seq = (img._posterSeq = (img._posterSeq || 0) + 1);
+        try {
+          const res = await fetch('/admin/api/posters/' + slot + '/image?t=' + encodeURIComponent(stamp || Date.now()), {
+            headers: { Authorization: 'Bearer ' + token() },
+          });
+          if (!res.ok) throw new Error('poster ' + res.status);
+          const url = URL.createObjectURL(await res.blob());
+          if (seq !== img._posterSeq) { URL.revokeObjectURL(url); return; }
+          if (img._blobUrl) URL.revokeObjectURL(img._blobUrl);
+          img._blobUrl = url;
+          img.src = url;
+        } catch {
+          if (seq === img._posterSeq) img.removeAttribute('src');
+        }
+      }
       function token() { return lsGet('acr_admin_token'); }
       function setToken(v) {
         lsSet('acr_admin_token', v || '');
@@ -2608,7 +2643,7 @@
         if (meta) meta.textContent = kb + ' KB' + (when ? ' · updated ' + when : '');
         if (img) {
           img.hidden = false;
-          img.src = '/admin/api/posters/' + slot + '/image?token=' + encodeURIComponent(token()) + '&t=' + encodeURIComponent(info.updated_at || Date.now());
+          loadPosterImage(img, slot, info.updated_at);
         }
       }
       function renderDailyDaysStatus() {
@@ -2871,12 +2906,7 @@
         loadReferrals().catch((e) => showMsg(e.message || 'Referrals load failed'));
       });
       document.getElementById('refCsvBtn')?.addEventListener('click', () => {
-        const a = document.createElement('a');
-        a.href = '/admin/api/referrals/export.csv?token=' + encodeURIComponent(token());
-        a.download = '';
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
+        downloadAuthed('/admin/api/referrals/export.csv', 'acr-referrals.csv').catch((e) => showMsg(e.message || 'Download failed'));
       });
       document.getElementById('refSaveBtn')?.addEventListener('click', async () => {
         const out = document.getElementById('refSettingsMsg');
@@ -5838,22 +5868,15 @@
         const q = new URLSearchParams({
           scope,
           limit: '5000',
-          token: token(),
         });
         const url = '/admin/api/customers/export.csv?' + q.toString();
         if (out) {
           out.className = 'msg ok';
           out.textContent = 'Downloading CSV…';
         }
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = '';
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => {
-          if (out) out.textContent = 'Download started — Phone, Name, Date, Address (latest first).';
-        }, 400);
+        downloadAuthed(url, 'acr-customers.csv')
+          .then(() => { if (out) out.textContent = 'Download started — Phone, Name, Date, Address (latest first).'; })
+          .catch((e) => { if (out) { out.className = 'msg err'; out.textContent = e.message || 'Download failed'; } });
       });
 
       document.getElementById('selectAllCust').onclick = () => {

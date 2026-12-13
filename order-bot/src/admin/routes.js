@@ -28,16 +28,7 @@ import {
 } from '../poster-settings.js';
 import { formatMenuPriceChunks, hoursAndRangeBlurb } from '../menu-text.js';
 import { sendOrderToRiders } from '../ops-notify.js';
-
-function auth(req, res, next) {
-  const header = req.headers.authorization || '';
-  const token = header.startsWith('Bearer ') ? header.slice(7) : req.query.token;
-  if (!config.adminToken || token !== config.adminToken) {
-    res.status(401).json({ error: 'Unauthorized — login required' });
-    return;
-  }
-  next();
-}
+import { adminAuth as auth, adminLoginHandler } from '../admin-auth.js';
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -111,24 +102,7 @@ export function mountAdmin(app) {
   });
 
   /** Public login: username (default superadmin) + password = ADMIN_TOKEN */
-  app.post('/admin/api/login', (req, res) => {
-    const username = String(req.body?.username || '').trim();
-    const password = String(req.body?.password || '');
-    if (!config.adminToken) {
-      res.status(503).json({ error: 'Admin login not configured (ADMIN_TOKEN)' });
-      return;
-    }
-    if (username !== config.adminUser || password !== config.adminToken) {
-      res.status(401).json({ error: 'Invalid username or password' });
-      return;
-    }
-    res.json({
-      ok: true,
-      username: config.adminUser,
-      token: config.adminToken,
-      business: config.businessName,
-    });
-  });
+  app.post('/admin/api/login', adminLoginHandler);
 
   /** WhatsApp menu posters (list / preview / upload / delete / auto-send toggles) */
   app.get('/admin/api/posters', auth, async (_req, res) => {

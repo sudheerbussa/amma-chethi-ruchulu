@@ -647,15 +647,11 @@ export function referralShareLink(code, brand = REFERRAL_BRAND) {
 /** Forwardable message the customer sends to friends. */
 export function referralShareMessage({ code, settings }) {
   return (
-    `❤️ నేను *Amma Chethi Ruchulu (ACR)* use చేస్తున్నాను — మీరు కూడా try చేయండి!\n\n` +
-    `🍛 ACR Food — ఇంటి భోజనం, biryani, curries\n` +
-    `🥦 ACR Fresh — fruits & vegetables\n` +
-    `🏠 Tenali home delivery\n\n` +
+    `❤️ నేను *Amma Chethi Ruchulu — ACR Fresh* use చేస్తున్నాను — మీరు కూడా try చేయండి!\n\n` +
+    `🥦 Fresh fruits & vegetables — home delivery in Guntur\n\n` +
     `🎁 మీ first order offer — code *${code}*\n` +
-    `🍛 Food: ${friendOfferText(settings, 'food')}\n` +
-    `🥦 Fresh: ${friendOfferText(settings, 'fresh')}\n\n` +
-    `🍛 Food: ${referralShareLink(code, 'food')}\n` +
-    `🥦 Fresh: ${referralShareLink(code, 'fresh')}`
+    `🥦 ${friendOfferText(settings, 'fresh')}\n\n` +
+    `🥦 Order here: ${referralShareLink(code, 'fresh')}`
   );
 }
 

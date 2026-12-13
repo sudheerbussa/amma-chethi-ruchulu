@@ -1,3 +1,4 @@
+import { DELIVERY_ZONES } from '../delivery-zones.js';
 import { isSuppressed } from '../marketing/store.js';
 import { mountMarketing } from '../marketing/routes.js';
 import { getDb } from '../db.js';
@@ -30,16 +31,8 @@ import {
   mergePriceBoardImport,
   priceBoardToCsv,
 } from '../price-board-io.js';
+import { adminAuth as auth, adminLoginHandler } from '../admin-auth.js';
 
-function auth(req, res, next) {
-  const header = req.headers.authorization || "";
-  const token = header.startsWith("Bearer ") ? header.slice(7) : req.query.token;
-  if (!config.adminToken || token !== config.adminToken) {
-    res.status(401).json({ error: "Unauthorized \u2014 login required" });
-    return;
-  }
-  next();
-}
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
@@ -103,24 +96,7 @@ export function mountAdmin(app) {
       product: config.adminHubProduct
     });
   });
-  app.post("/admin/api/login", (req, res) => {
-    const username = String(req.body?.username || "").trim();
-    const password = String(req.body?.password || "");
-    if (!config.adminToken) {
-      res.status(503).json({ error: "Admin login not configured (ADMIN_TOKEN)" });
-      return;
-    }
-    if (username !== config.adminUser || password !== config.adminToken) {
-      res.status(401).json({ error: "Invalid username or password" });
-      return;
-    }
-    res.json({
-      ok: true,
-      username: config.adminUser,
-      token: config.adminToken,
-      business: config.businessName
-    });
-  });
+  app.post("/admin/api/login", adminLoginHandler);
   app.get("/admin/api/posters", auth, async (_req, res) => {
     const auto = await loadPosterAutoSettings(getDb());
     res.json({ ok: true, slots: listPosters(), auto });
@@ -628,12 +604,8 @@ export function mountAdmin(app) {
       settings,
       effective,
       today,
-      zones: [
-        { id: "z1", title: "0\u20133 km", fee_paise: 3e3 },
-        { id: "z2", title: "3\u20136 km", fee_paise: 4500 },
-        { id: "z3", title: "Above 6 km", fee_paise: 6e3 }
-      ],
-      note: "Distance = ask customer km band. Flat = one fee for all Tenali that day (no km picker). Free-delivery offers still zero the fee when food threshold met. Tracking: set Maps URL + contact + ETA under Delivery tracking \u2014 sent when Out for delivery."
+      zones: DELIVERY_ZONES.map(({ id, title, fee_paise }) => ({ id, title, fee_paise })),
+      note: "Distance = ask customer km band. Flat = one fee for all Guntur that day (no km picker). Free-delivery offers still zero the fee when food threshold met. Tracking: set Maps URL + contact + ETA under Delivery tracking \u2014 sent when Out for delivery."
     });
   });
   app.put("/admin/api/delivery-settings", auth, async (req, res) => {

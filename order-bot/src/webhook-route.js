@@ -14,13 +14,17 @@ export function webhookPhoneNumberId(body) {
   return null;
 }
 
-export async function forwardWebhook(body, targetUrl) {
+export async function forwardWebhook(body, targetUrl, { rawBody = null, signature = null } = {}) {
   const url = String(targetUrl || '').trim();
   if (!url) return false;
   const res = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+    headers: {
+      'Content-Type': 'application/json',
+      ...(signature ? { 'X-Hub-Signature-256': String(signature) } : {}),
+    },
+    // Exact original bytes (re-serialising would break the Meta signature).
+    body: rawBody && rawBody.length ? rawBody : JSON.stringify(body),
   });
   if (!res.ok) {
     const text = await res.text().catch(() => '');

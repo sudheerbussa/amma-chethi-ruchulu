@@ -6,7 +6,7 @@
  *  - qty_bundle: every N qty of dish_code → discount_paise (× floor(qty/N)); optional valid_date
  */
 
-import { DELIVERY_ZONES } from './menu.js';
+import { DELIVERY_ZONES } from './delivery-zones.js';
 import { formatPaise } from './orders/cart.js';
 import {
   baseDeliveryFeePaise,

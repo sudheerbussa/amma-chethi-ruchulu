@@ -10,7 +10,7 @@
  * See AMMAS.md for full design.
  */
 
-/** Seed ammas — demo Tenali-style names until kitchen onboards real cooks. */
+/** Seed ammas — demo names until kitchen onboards real cooks. */
 export const SEED_AMMAS = [];
 
 const PLACEHOLDER_COOKS = new Set(['', 'amma kitchen', 'kitchen', 'null', 'undefined']);

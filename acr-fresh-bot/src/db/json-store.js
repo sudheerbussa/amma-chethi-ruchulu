@@ -28,7 +28,7 @@ import {
   normalizeOpsSettings,
   effectiveMinOrderPaise,
 } from '../ops-settings.js';
-import { locationsNear } from '../geo.js';
+import { deliveryZoneFromPin, locationsNear } from '../geo.js';
 
 function dbFilePath() {
   const p = config.databasePath.replace(/\.db$/i, '.json');
@@ -529,9 +529,25 @@ export function createJsonStore() {
       const s = load();
       const p = String(phone || '');
       const text = String(addr?.text || '').trim();
-      const lat = addr?.lat != null ? Number(addr.lat) : null;
-      const lng = addr?.lng != null ? Number(addr.lng) : null;
-      const hasPin = Number.isFinite(lat) && Number.isFinite(lng);
+      let lat = addr?.lat != null ? Number(addr.lat) : null;
+      let lng = addr?.lng != null ? Number(addr.lng) : null;
+      let hasPin = Number.isFinite(lat) && Number.isFinite(lng);
+      if (hasPin) {
+        try {
+          const z = deliveryZoneFromPin(lat, lng);
+          if (!z.withinService) {
+            lat = null;
+            lng = null;
+            hasPin = false;
+          } else if (addr) {
+            addr.zone = z.zone;
+          }
+        } catch {
+          lat = null;
+          lng = null;
+          hasPin = false;
+        }
+      }
       if (text.length < 8 && !hasPin) return null;
       const cur = s.customers[p] || { phone: p, created_at: new Date().toISOString() };
       let addresses = Array.isArray(cur.addresses) ? [...cur.addresses] : [];
@@ -624,6 +640,8 @@ export function createJsonStore() {
       const row = {
         id: s.nextOrderId++,
         ...order,
+        // Postgres spreads order.meta on read; mirror the location-review flags so the JSON fallback shows them too.
+        ...Object.fromEntries(Object.entries(meta).filter(([k]) => k.startsWith('location_review_'))),
         delivery_slot: deliverySlot,
         discount_paise: order.discount_paise ?? meta.discount_paise ?? 0,
         offers_applied: order.offers_applied || meta.offers_applied || [],
@@ -672,6 +690,18 @@ export function createJsonStore() {
     async findOrderByRef(orderRef) {
       const ref = String(orderRef || '').trim().toUpperCase();
       return load().orders.find((o) => String(o.order_ref).toUpperCase() === ref) || null;
+    },
+    /** Direct lookup of the order a Razorpay order id was created for (latest id or any bound id). */
+    async findOrderByRazorpayOrderId(razorpayOrderId) {
+      const id = String(razorpayOrderId || '').trim();
+      if (!id) return null;
+      const orders = load().orders;
+      for (let i = orders.length - 1; i >= 0; i--) {
+        const o = orders[i];
+        const map = o.razorpay_orders && typeof o.razorpay_orders === 'object' ? o.razorpay_orders : null;
+        if (o.razorpay_order_id === id || (map && Object.prototype.hasOwnProperty.call(map, id))) return o;
+      }
+      return null;
     },
     /**
      * Next daily sequence for service day (IST YYYY-MM-DD).

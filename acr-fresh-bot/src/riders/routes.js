@@ -17,20 +17,11 @@ import {
   riderId,
 } from './session.js';
 import { orderCodDuePaise, orderNeedsCashConfirm, orderPrepaidPaise, formatMoneyBrief } from './money.js';
-
-function adminAuth(req, res, next) {
-  const header = req.headers.authorization || '';
-  const token = header.startsWith('Bearer ') ? header.slice(7) : req.query.token;
-  if (!config.adminToken || token !== config.adminToken) {
-    res.status(401).json({ error: 'Unauthorized' });
-    return;
-  }
-  next();
-}
+import { adminAuth } from '../admin-auth.js';
 
 function riderAuth(req, res, next) {
   const header = req.headers.authorization || '';
-  const token = header.startsWith('Bearer ') ? header.slice(7) : req.query.token || req.body?.token;
+  const token = header.startsWith('Bearer ') ? header.slice(7) : '';
   const payload = verifyRiderToken(token);
   if (!payload) {
     res.status(401).json({ error: 'Rider login required' });

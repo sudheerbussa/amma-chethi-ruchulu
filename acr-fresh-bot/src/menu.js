@@ -112,11 +112,10 @@ export function sortDishesBySeed(dishes) {
   });
 }
 
-export const DELIVERY_ZONES = [
-  { id: 'z1', title: '0–3 km', fee_paise: 2000 },
-  { id: 'z2', title: '3–6 km', fee_paise: 3500 },
-  { id: 'z3', title: 'Above 6 km', fee_paise: 5000 },
-];
+import { DELIVERY_ZONES, DEFAULT_ZONE_FEE_PAISE } from './delivery-zones.js';
+
+// Re-exported so existing imports keep working — the table itself lives in delivery-zones.js.
+export { DELIVERY_ZONES };
 
 /** Admin / English category title. */
 export function categoryLabel(id) {
@@ -146,7 +145,7 @@ export function deliveryFeePaise(zoneId, foodPaise, freeAbovePaise = 30000) {
   const threshold = Number(freeAbovePaise);
   if (Number.isFinite(threshold) && foodPaise >= threshold) return 0;
   const zone = DELIVERY_ZONES.find((z) => z.id === zoneId);
-  return zone ? zone.fee_paise : 3500;
+  return zone ? zone.fee_paise : DEFAULT_ZONE_FEE_PAISE;
 }
 
 /** Format pack for labels: 0.25 → 250 g, 0.5 → 500 g, 1 → 1 kg */

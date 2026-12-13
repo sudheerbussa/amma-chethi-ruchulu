@@ -53,6 +53,8 @@ export const config = {
   nodeEnv,
   isProduction,
   verifyToken: required('WHATSAPP_VERIFY_TOKEN', 'amma_chethi_verify_change_me'),
+  /** Meta App Secret: when set, POST /webhook must carry a valid X-Hub-Signature-256. */
+  whatsappAppSecret: required('WHATSAPP_APP_SECRET', ''),
   accessToken: required('WHATSAPP_ACCESS_TOKEN'),
   phoneNumberId: required('WHATSAPP_PHONE_NUMBER_ID'),
   /**
@@ -101,6 +103,8 @@ export const config = {
   bypassCutoffs: truthyFlag(required('BYPASS_CUTOFFS', '0')),
   /** WhatsApp sends the website link for every ordering intent (Flow / buttons off). */
   websiteOrderingOnly: truthyFlag(required('WEBSITE_ORDERING_ONLY', '1')),
+  /** Temporary pause: WhatsApp says kitchen closed; website checkout blocked. Admin / status / pay still work. */
+  kitchenPaused: truthyFlag(required('KITCHEN_PAUSED', '0')),
   /**
    * Voice line for late same-day lunch/dinner (after WA self-order closes).
    * Digits only or with +91 — shown to customers during the call-confirm window.
@@ -154,6 +158,8 @@ export const config = {
   /** Admin login username (default superadmin). Password = ADMIN_TOKEN. */
   adminUser: required('ADMIN_USER', 'superadmin'),
   adminToken: required('ADMIN_TOKEN', ''),
+  /** Optional separate secret for signing admin session tokens (falls back to ADMIN_TOKEN). */
+  adminSessionSecret: required('ADMIN_SESSION_SECRET', ''),
   /**
    * Admin hub app URLs (Food + Fresh). Same ADMIN_TOKEN on both bots recommended.
    * Defaults point at production hosts; override for local (e.g. :3000 / :3001).

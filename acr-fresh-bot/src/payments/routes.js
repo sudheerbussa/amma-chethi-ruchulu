@@ -1,3 +1,4 @@
+import { zoneTitle } from '../delivery-zones.js';
 import { getDb } from '../db.js';
 import { config } from '../config.js';
 import { applyOrderStatus, paymentThanksMessage } from '../orders/status.js';
@@ -10,6 +11,7 @@ import { resolveFromRoot } from '../paths.js';
 import { sendText } from '../whatsapp.js';
 import {
   createRazorpayOrder,
+  fetchRazorpayOrder,
   isRazorpayReady,
   verifyPaymentSignature,
   verifyWebhookSignature,
@@ -75,17 +77,52 @@ async function markOrderPaidFromRazorpay(order, { razorpay_order_id, razorpay_pa
   return { ok: true, already: false, order_ref: order.order_ref, status: 'paid' };
 }
 
-async function findOrderForRazorpay({ orderRef, razorpay_order_id }) {
-  const db = getDb();
-  let order = null;
-  let ref = String(orderRef || '').trim().toUpperCase();
-  if (ref) order = await db.findOrderByRef(ref);
-  if (!order && razorpay_order_id) {
-    const orders = await db.listOrders(100);
-    order = orders.find((o) => o.razorpay_order_id === razorpay_order_id) || null;
-    if (order) ref = order.order_ref;
+const PAID_LIKE = new Set(['paid', 'preparing', 'out_for_delivery', 'delivered']);
+const MAX_BOUND_RAZORPAY_ORDERS = 10;
+
+/** Amount (paise) recorded for a Razorpay order id on this order, or null when unknown (legacy). */
+function recordedRazorpayAmount(order, razorpayOrderId) {
+  const map = order?.razorpay_orders;
+  if (map && typeof map === 'object' && map[razorpayOrderId] != null) {
+    const n = Math.round(Number(map[razorpayOrderId]));
+    if (Number.isFinite(n) && n > 0) return n;
   }
-  return { order, orderRef: ref || null };
+  if (order?.razorpay_order_id === razorpayOrderId && order.razorpay_order_amount_paise != null) {
+    const n = Math.round(Number(order.razorpay_order_amount_paise));
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return null;
+}
+
+/**
+ * Amount the Razorpay order was created for. Uses our own record; for orders bound before amounts were
+ * recorded, asks Razorpay and only trusts it if the order notes point back to this exact order_ref.
+ */
+async function boundRazorpayAmount(order, razorpayOrderId) {
+  const known = recordedRazorpayAmount(order, razorpayOrderId);
+  if (known != null) return known;
+  const remote = await fetchRazorpayOrder(razorpayOrderId);
+  if (!remote) return null;
+  const noteRef = String(remote.notes?.order_ref || '').trim().toUpperCase();
+  if (!noteRef || noteRef !== String(order.order_ref).toUpperCase()) return null;
+  const n = Math.round(Number(remote.amount));
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/** Remember every Razorpay order created for an order, with its amount, so retries never orphan an earlier id. */
+async function bindRazorpayOrder(orderRef, created) {
+  const db = getDb();
+  const fresh = await db.findOrderByRef(orderRef);
+  if (!fresh) return;
+  const prev = fresh.razorpay_orders && typeof fresh.razorpay_orders === 'object' ? { ...fresh.razorpay_orders } : {};
+  prev[created.order_id] = created.amount;
+  const keys = Object.keys(prev);
+  for (const k of keys.slice(0, Math.max(0, keys.length - MAX_BOUND_RAZORPAY_ORDERS))) delete prev[k];
+  await db.updateOrderStatus(fresh.order_ref, fresh.status, {
+    razorpay_order_id: created.order_id,
+    razorpay_order_amount_paise: created.amount,
+    razorpay_orders: prev,
+  });
 }
 
 function orderBreakdown(order) {
@@ -130,13 +167,7 @@ function orderBreakdown(order) {
         ? order.free_delivery
           ? 'Free delivery (offer)'
           : 'Free delivery'
-        : order.delivery_zone === 'z1'
-          ? '0–3 km'
-          : order.delivery_zone === 'z2'
-            ? '3–6 km'
-            : order.delivery_zone === 'z3'
-              ? 'Above 6 km'
-              : 'Delivery',
+        : zoneTitle(order.delivery_zone),
     total_paise: order.total_paise,
     service_label: order.service_label || null,
     meal: order.meal || null,
@@ -176,82 +207,49 @@ export function mountPayments(app) {
   });
 
   /**
-   * Create Razorpay order.
-   * Body: { order_ref } for a WhatsApp order, OR { amount } paise for sandbox tests.
-   * Allows pending_payment OR COD-open kitchen orders (pay after choosing COD).
+   * Create a Razorpay order for an existing payable ACR order.
+   * Body: { order_ref }. The amount is always derived server-side from the order; there is no amount-only path.
    */
   app.post('/api/create-order', async (req, res) => {
+    const orderRef = String(req.body?.order_ref || req.body?.orderRef || '').trim().toUpperCase();
+    if (!orderRef) {
+      res.status(400).json({ error: 'order_ref is required' });
+      return;
+    }
     if (!isRazorpayReady()) {
       res.status(503).json({ error: 'Razorpay not configured' });
       return;
     }
 
-    const orderRef = String(req.body?.order_ref || req.body?.orderRef || '').trim().toUpperCase();
-    const rawAmount = req.body?.amount ?? req.body?.amount_paise;
-
     try {
-      let amountPaise;
-      let receipt;
-      let notes = {};
-      let breakdown = null;
-      let customerName = null;
-      let kitchenStatus = null;
-
-      if (orderRef) {
-        const order = await getDb().findOrderByRef(orderRef);
-        if (!order) {
-          res.status(404).json({ error: `Order ${orderRef} not found` });
+      const order = await getDb().findOrderByRef(orderRef);
+      if (!order) {
+        res.status(404).json({ error: 'Order ' + orderRef + ' not found' });
+        return;
+      }
+      if (!orderAcceptsOnlinePayment(order)) {
+        if (PAID_LIKE.has(order.status)) {
+          res.status(400).json({ error: 'Order ' + orderRef + ' is already paid online (no COD due).' });
           return;
         }
-        if (!orderAcceptsOnlinePayment(order)) {
-          if (
-            order.status === 'paid' ||
-            order.status === 'preparing' ||
-            order.status === 'out_for_delivery' ||
-            order.status === 'delivered'
-          ) {
-            res.status(400).json({
-              error: `Order ${orderRef} is already paid online (no COD due).`,
-            });
-            return;
-          }
-          res.status(400).json({
-            error: `Order ${orderRef} cannot be paid (status: ${order.status})`,
-          });
-          return;
-        }
-        amountPaise = onlinePaymentAmountPaise(order);
-        receipt = order.order_ref;
-        breakdown = orderBreakdown(order);
-        customerName = order.customer_name || null;
-        kitchenStatus = order.status;
-        notes = {
-          order_ref: order.order_ref,
-          phone: order.phone || '',
-          business: config.businessName,
-          settle_cod: orderHasOpenCod(order) ? '1' : '0',
-        };
-      } else if (rawAmount !== undefined && rawAmount !== null && rawAmount !== '') {
-        amountPaise = Math.round(Number(rawAmount));
-        receipt = String(req.body?.receipt || `test_${Date.now()}`).slice(0, 40);
-      } else {
-        res.status(400).json({ error: 'Provide order_ref or amount (paise)' });
+        res.status(400).json({ error: 'Order ' + orderRef + ' cannot be paid (status: ' + order.status + ')' });
         return;
       }
 
+      const amountPaise = onlinePaymentAmountPaise(order);
       if (!amountPaise || amountPaise < 100) {
         res.status(400).json({ error: 'Payment amount too small' });
         return;
       }
 
-      const created = await createRazorpayOrder({ amountPaise, receipt, notes });
-
-      if (orderRef && kitchenStatus) {
-        // Keep kitchen status (paid/preparing/…) when settling COD; only store Razorpay id.
-        await getDb().updateOrderStatus(orderRef, kitchenStatus, {
-          razorpay_order_id: created.order_id,
-        });
-      }
+      const notes = {
+        order_ref: order.order_ref,
+        phone: order.phone || '',
+        business: config.businessName,
+        settle_cod: orderHasOpenCod(order) ? '1' : '0',
+      };
+      const created = await createRazorpayOrder({ amountPaise, receipt: order.order_ref, notes });
+      await bindRazorpayOrder(order.order_ref, created);
 
       /** Razorpay contact prefill expects 10-digit Indian mobile when possible */
       let customerPhone = notes.phone || null;
@@ -265,10 +263,10 @@ export function mountPayments(app) {
         amount: created.amount,
         currency: created.currency,
         key_id: config.razorpayKeyId,
-        order_ref: orderRef || null,
+        order_ref: order.order_ref,
         business_name: config.businessName,
-        breakdown,
-        customer_name: customerName,
+        breakdown: orderBreakdown(order),
+        customer_name: order.customer_name || null,
         customer_phone: customerPhone,
         settle_cod: notes.settle_cod === '1',
       });
@@ -280,8 +278,9 @@ export function mountPayments(app) {
   });
 
   /**
-   * Verify payment signature  /**
-   * Verify payment signature and mark ACR order paid when applicable.
+   * Verify payment signature and mark the ACR order paid.
+   * The Razorpay order must be bound to exactly one ACR order (looked up directly by razorpay_order_id),
+   * match order_ref when the client sends it, and have been created for the amount currently due.
    */
   app.post('/api/verify-payment', async (req, res) => {
     if (!isRazorpayReady()) {
@@ -292,7 +291,7 @@ export function mountPayments(app) {
     const razorpay_order_id = String(req.body?.razorpay_order_id || '').trim();
     const razorpay_payment_id = String(req.body?.razorpay_payment_id || '').trim();
     const razorpay_signature = String(req.body?.razorpay_signature || '').trim();
-    let orderRef = String(req.body?.order_ref || req.body?.orderRef || '').trim().toUpperCase();
+    const claimedRef = String(req.body?.order_ref || req.body?.orderRef || '').trim().toUpperCase();
 
     if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
       res.status(400).json({
@@ -307,47 +306,69 @@ export function mountPayments(app) {
       return;
     }
 
-    const { order } = await findOrderForRazorpay({ orderRef, razorpay_order_id });
+    try {
+      const order = await getDb().findOrderByRazorpayOrderId(razorpay_order_id);
+      if (!order) {
+        console.error('verify-payment: razorpay order not bound to any order', razorpay_order_id);
+        res.status(400).json({ ok: false, error: 'Payment is not linked to any order' });
+        return;
+      }
+      if (claimedRef && claimedRef !== String(order.order_ref).toUpperCase()) {
+        console.error('verify-payment: order_ref mismatch', { claimedRef, bound: order.order_ref, razorpay_order_id });
+        res.status(400).json({ ok: false, error: 'Payment does not belong to this order' });
+        return;
+      }
 
-    if (!order) {
-      // Signature valid but not tied to an ACR order (sandbox amount-only test)
+      // Replay after the order is already settled: nothing to change, nothing to re-check.
+      const alreadySettled = PAID_LIKE.has(order.status) && !orderHasOpenCod(order);
+      if (!alreadySettled) {
+        const boundAmount = await boundRazorpayAmount(order, razorpay_order_id);
+        const due = onlinePaymentAmountPaise(order);
+        if (boundAmount == null || boundAmount !== due) {
+          console.error('verify-payment: amount check failed', {
+            order_ref: order.order_ref,
+            razorpay_order_id,
+            razorpay_payment_id,
+            bound_amount_paise: boundAmount,
+            due_paise: due,
+          });
+          res.status(400).json({
+            ok: false,
+            error: 'Payment amount does not match the order. If you were charged, contact support with your payment id.',
+          });
+          return;
+        }
+      }
+
+      const result = await markOrderPaidFromRazorpay(order, {
+        razorpay_order_id,
+        razorpay_payment_id,
+      });
+      if (!result.ok) {
+        res.status(400).json({ ok: false, error: result.error });
+        return;
+      }
+
       res.json({
         ok: true,
         paid: true,
-        order_ref: null,
+        already: Boolean(result.already),
+        order_ref: result.order_ref,
+        status: result.status,
         razorpay_payment_id,
         razorpay_order_id,
-        message: 'Payment verified (no local order_ref)',
       });
-      return;
+    } catch (err) {
+      console.error('verify-payment failed', err);
+      res.status(500).json({ ok: false, error: 'Verification failed' });
     }
-
-    const result = await markOrderPaidFromRazorpay(order, {
-      razorpay_order_id,
-      razorpay_payment_id,
-    });
-    if (!result.ok) {
-      res.status(400).json({ ok: false, error: result.error });
-      return;
-    }
-
-    res.json({
-      ok: true,
-      paid: true,
-      already: Boolean(result.already),
-      order_ref: result.order_ref,
-      status: result.status,
-      razorpay_payment_id,
-      razorpay_order_id,
-    });
   });
 
   /**
    * Server-side payment confirm (does not rely on customer browser).
-   * Razorpay Dashboard → Webhooks → URL:
-   *   https://order.ammachethiruchulu.co.in/api/razorpay-webhook
-   * Events: payment.captured (and optionally order.paid)
-   * Secret → RAZORPAY_WEBHOOK_SECRET in .env
+   * Razorpay Dashboard -> Webhooks -> URL: https://fresh.ammachethiruchulu.co.in/api/razorpay-webhook
+   * Events: payment.captured and order.paid. Secret -> RAZORPAY_WEBHOOK_SECRET in .env (required in production).
+   * payment.authorized is ignored: authorized is not captured money.
    */
   app.post('/api/razorpay-webhook', async (req, res) => {
     if (!isRazorpayReady()) {
@@ -355,69 +376,104 @@ export function mountPayments(app) {
       return;
     }
 
-    const signature = String(req.headers['x-razorpay-signature'] || '');
-    const raw = req.rawBody || Buffer.from(JSON.stringify(req.body || {}));
-    if (config.razorpayWebhookSecret) {
-      if (!verifyWebhookSignature(raw, signature)) {
+    if (!config.razorpayWebhookSecret) {
+      if (config.isProduction) {
+        console.error('Razorpay webhook rejected: RAZORPAY_WEBHOOK_SECRET is not set (fail closed in production)');
+        res.status(503).json({ error: 'Webhook secret not configured' });
+        return;
+      }
+      console.warn('RAZORPAY_WEBHOOK_SECRET empty - accepting unverified webhook (non-production only)');
+    } else {
+      const signature = String(req.headers['x-razorpay-signature'] || '');
+      const raw = req.rawBody;
+      if (!raw || !verifyWebhookSignature(raw, signature)) {
         console.error('Razorpay webhook signature mismatch');
         res.status(400).json({ error: 'Invalid signature' });
         return;
       }
-    } else {
-      console.warn(
-        'RAZORPAY_WEBHOOK_SECRET empty — accepting webhook without verify (set secret in production)',
-      );
     }
 
     const event = String(req.body?.event || '');
-    let payment = null;
-    if (event === 'payment.captured' || event === 'payment.authorized') {
-      payment = req.body?.payload?.payment?.entity || null;
+    let razorpay_order_id = '';
+    let razorpay_payment_id = '';
+    let paidPaise = 0;
+
+    if (event === 'payment.captured') {
+      const payment = req.body?.payload?.payment?.entity || null;
+      if (!payment || (payment.status && payment.status !== 'captured')) {
+        res.json({ ok: true, ignored: 'not captured' });
+        return;
+      }
+      razorpay_order_id = String(payment.order_id || '').trim();
+      razorpay_payment_id = String(payment.id || '').trim();
+      paidPaise = Math.round(Number(payment.amount) || 0);
     } else if (event === 'order.paid') {
       const orderEntity = req.body?.payload?.order?.entity || null;
-      payment = {
-        id: '',
-        order_id: orderEntity?.id || null,
-        notes: orderEntity?.notes || {},
-      };
+      if (!orderEntity) {
+        res.json({ ok: true, ignored: 'no order entity' });
+        return;
+      }
+      razorpay_order_id = String(orderEntity.id || '').trim();
+      razorpay_payment_id = String(req.body?.payload?.payment?.entity?.id || '').trim();
+      const amountPaid = Math.round(Number(orderEntity.amount_paid) || 0);
+      const amount = Math.round(Number(orderEntity.amount) || 0);
+      if (amount <= 0 || amountPaid < amount) {
+        res.json({ ok: true, ignored: 'order not fully paid' });
+        return;
+      }
+      paidPaise = amountPaid;
     } else {
       res.json({ ok: true, ignored: event || 'unknown' });
       return;
     }
 
-    const razorpay_order_id = String(payment?.order_id || '').trim();
-    const razorpay_payment_id = String(payment?.id || '').trim();
-    const notesRef = String(payment?.notes?.order_ref || payment?.notes?.orderRef || '').trim();
-
-    if (!razorpay_order_id && !notesRef) {
+    if (!razorpay_order_id) {
       res.json({ ok: true, ignored: true, reason: 'no order link' });
       return;
     }
 
     try {
-      const { order } = await findOrderForRazorpay({
-        orderRef: notesRef,
-        razorpay_order_id,
-      });
+      const order = await getDb().findOrderByRazorpayOrderId(razorpay_order_id);
       if (!order) {
-        console.warn('Razorpay webhook: no local order', {
-          event,
-          razorpay_order_id,
-          notesRef,
-        });
+        console.warn('Razorpay webhook: no local order bound to', razorpay_order_id, event);
         res.json({ ok: true, matched: false });
         return;
       }
 
+      if (orderAcceptsOnlinePayment(order)) {
+        const due = onlinePaymentAmountPaise(order);
+        if (paidPaise < due) {
+          console.error('Razorpay webhook: short payment ignored', {
+            event,
+            order_ref: order.order_ref,
+            razorpay_order_id,
+            paid_paise: paidPaise,
+            due_paise: due,
+          });
+          res.json({ ok: true, matched: true, ignored: 'short_paid' });
+          return;
+        }
+        if (paidPaise > due) {
+          console.warn('Razorpay webhook: overpayment (manual refund of the difference may be needed)', {
+            order_ref: order.order_ref,
+            paid_paise: paidPaise,
+            due_paise: due,
+          });
+        }
+      }
+
       const result = await markOrderPaidFromRazorpay(order, {
-        razorpay_order_id: razorpay_order_id || order.razorpay_order_id,
+        razorpay_order_id,
         razorpay_payment_id: razorpay_payment_id || order.razorpay_payment_id || '',
       });
-      console.log('Razorpay webhook processed', {
-        event,
-        order_ref: order.order_ref,
-        result,
-      });
+      if (!result.ok) {
+        console.warn('Razorpay webhook: payment received but order not marked paid - review for refund', {
+          order_ref: order.order_ref,
+          status: order.status,
+          error: result.error,
+        });
+      }
+      console.log('Razorpay webhook processed', { event, order_ref: order.order_ref, result: { ok: result.ok, already: result.already } });
       res.json({ ok: true, matched: true, ...result });
     } catch (err) {
       console.error('Razorpay webhook handler error', err);

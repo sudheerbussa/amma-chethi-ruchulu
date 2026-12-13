@@ -1,3 +1,5 @@
+import { DELIVERY_ZONES, DEFAULT_ZONE_ID, zoneBulletLines, zonePickerRows, zoneRangeText, zoneShortLabel, zoneTitle } from '../delivery-zones.js';
+import { assessLocation, locationReviewMeta } from '../location-review.js';
 import { handleMarketingPreference } from '../marketing/service.js';
 import { getDb } from '../db.js';
 import { config, isWhatsappFlowAllowed } from '../config.js';
@@ -55,7 +57,6 @@ import {
   CATEGORIES,
   categoryCustomerTitle,
   categoryLabel,
-  DELIVERY_ZONES,
   dishHasKgPacks,
   formatKgPack,
   packPricePaise,
@@ -689,7 +690,7 @@ async function handleHelpTopic(phone, topicId) {
       itemsText: formatLinesText(getOrderLines(pending)),
       foodPaise: pending.food_paise ?? pending.total_paise - (pending.delivery_fee_paise || 0),
       deliveryFeePaise: pending.delivery_fee_paise || 0,
-      deliveryLabel: pending.delivery_zone || 'Tenali',
+      deliveryLabel: zoneTitle(pending.delivery_zone, 'Guntur'),
       totalPaise: pending.total_paise,
       address: pending.address,
       customerName: pending.customer_name,
@@ -1020,10 +1021,8 @@ async function sendDeliveryPicker(phone, foodPaise, offers) {
     header: 'Delivery distance',
     body:
       `Food total: ${formatPaise(foodPaise)}\n\n` +
-      `Delivery (Tenali) — approximate distance (kitchen may confirm):\n` +
-      `• 0–3 km — ₹30\n` +
-      `• 3–6 km — ₹45\n` +
-      `• Above 6 km — ₹60\n` +
+      `Delivery (Guntur) — approximate distance (hub may confirm):\n` +
+      zoneBulletLines() +
       `${freeLine}\n` +
       (discLines.length ? `${discLines.join('\n')}\n` : '') +
       `\nHow far is your address?`,
@@ -1033,9 +1032,7 @@ async function sendDeliveryPicker(phone, foodPaise, offers) {
       {
         title: 'Distance',
         rows: [
-          { id: 'z1', title: '0–3 km', description: 'Delivery ₹30' },
-          { id: 'z2', title: '3–6 km', description: 'Delivery ₹45' },
-          { id: 'z3', title: 'Above 6 km', description: 'Delivery ₹60' },
+          ...zonePickerRows(),
           { id: 'nav_back', title: '← Back', description: 'Change address' },
         ],
       },
@@ -1167,8 +1164,7 @@ async function continueFlowDelivery(phone, session, addressText) {
       suggest_pin_text: best.text || null,
     });
     const approx = deliveryZoneFromPin(Number(best.lat), Number(best.lng));
-    const zoneLabel =
-      approx.zone === 'z1' ? '0–3 km' : approx.zone === 'z2' ? '3–6 km' : '6+ km';
+    const zoneLabel = zoneShortLabel(approx.zone);
     await sendButtons(
       phone,
       `📍 Saved pin use చేయాలా? (optional)\n` +
@@ -2079,17 +2075,13 @@ async function proceedWithLocationPin(phone, session, location) {
   }
 
   const { km, zone, withinService } = deliveryZoneFromPin(lat, lng);
+  // A far pin never blocks the order: tell the customer, carry on, and the order is flagged for admin review.
   if (!withinService) {
     await sendText(
       phone,
-      `క్షమించండి — ~${formatDistanceKm(km)}. ` +
-        `మేము తెనాలి ~${config.maxDeliveryKm} కి.మీ వరకే డెలివరీ చేస్తాము. ` +
-        `దగ్గరి location పంపండి.`,
+      `📍 ~${formatDistanceKm(km)} — ప్రస్తుతం మేము గుంటూరులో మాత్రమే డెలివరీ చేస్తున్నాము.\n` +
+        `Currently serving Guntur only. We'll still take your order — our team will call to confirm your location.`,
     );
-    if (session.flow_checkout || session.state === 'await_flow_pin') {
-      await promptFlowDeliveryPin(phone, session.address || '');
-    }
-    return;
   }
 
   // Flow already collected landmark/door — keep it; pin only sets fee zone
@@ -2099,11 +2091,13 @@ async function proceedWithLocationPin(phone, session, location) {
   const addressText = preferLandmark
     ? String(session.address).trim()
     : formatLocationAddress(location);
-  const zoneLabel = zone === 'z1' ? '0–3 km' : zone === 'z2' ? '3–6 km' : '6+ km';
-  await sendText(
-    phone,
-    `📍 Pin OK · ~${formatDistanceKm(km)} · ${zoneLabel}`,
-  );
+  const zoneLabel = zoneShortLabel(zone);
+  if (withinService) {
+    await sendText(
+      phone,
+      `📍 Pin OK · ~${formatDistanceKm(km)} · ${zoneLabel}`,
+    );
+  }
 
   const enriched = {
     ...session,
@@ -2149,7 +2143,7 @@ async function proceedWithAddress(phone, session, addressText, preferredZone, op
   if (deliv.mode === DELIVERY_MODES.flat) {
     await sendText(
       phone,
-      `Delivery today is a flat rate of ${formatPaise(deliv.flat_paise)} to all Tenali addresses` +
+      `Delivery today is a flat rate of ${formatPaise(deliv.flat_paise)} to all Guntur addresses` +
         (deliv.source === 'day_override' ? ' (today’s admin setting)' : '') +
         `.`,
     );
@@ -2332,6 +2326,7 @@ async function finalizeOrder(phone, session, deliveryZone) {
         ? { referral_code: referralWelcome.code }
         : {}),
       ...(pricing.wallet_paise > 0 ? { wallet_paise: pricing.wallet_paise } : {}),
+      ...locationReviewMeta(assessLocation(session.address_lat, session.address_lng)),
       ...(session.address_lat != null ? { delivery_lat: session.address_lat } : {}),
       ...(session.address_lng != null ? { delivery_lng: session.address_lng } : {}),
       ...(session.delivery_distance_km != null
@@ -3696,7 +3691,7 @@ export async function handleIncoming(msg) {
     }
     const zone = ['z1', 'z2', 'z3'].includes(lower) ? lower : null;
     if (!zone) {
-      await sendText(phone, 'Please pick a delivery distance (0–3 / 3–6 / 6+ km), or ← Back.');
+      await sendText(phone, `Please pick a delivery distance (${zoneRangeText()}), or ← Back.`);
       await sendDeliveryPicker(phone, cartFoodPaise(session.cart));
       return;
     }

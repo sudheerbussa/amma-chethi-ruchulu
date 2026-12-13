@@ -1,6 +1,6 @@
 # Ops setup — menu, UPI, admin, dashboard
 
-## Menu (Tenali homely)
+## Menu (Guntur homely)
 
 Full catalog lives in `src/menu.js` (versioned). On bot start, dishes sync automatically.
 
@@ -21,7 +21,7 @@ Customer **Cancel** of pending payment only while that meal is still open (or fo
 
 **Rules baked into bot:**
 - Min food order ₹100  
-- Delivery 0–3 km ₹30 · 3–6 ₹45 · 6+ ₹60 · free if food ≥ ₹300  
+- Delivery 0–2 km ₹25 · 2–4 km ₹35 · above 4 km ₹50 (single source: src/delivery-zones.js) · free if food ≥ ₹300  
 
 ---
 

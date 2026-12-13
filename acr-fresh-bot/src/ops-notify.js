@@ -19,6 +19,12 @@ export function orderPinUrl(order) {
   return coords ? mapsUrlFromLatLng(coords.lat, coords.lng) : null;
 }
 
+/** Alert line when the order's location needs admin review (far / no pin). */
+export function orderReviewLine(order) {
+  if (!order?.location_review_needed) return '';
+  return `\n⚠️ Location check: ${order.location_review_reason || 'confirm the delivery area'}`;
+}
+
 /** WhatsApp / kitchen alert line when a map pin exists on the order. */
 export function orderPinLine(order) {
   const url = orderPinUrl(order);
@@ -104,7 +110,7 @@ export function formatUnpaidOrderAlert(order) {
     (discount > 0 ? ` · −${formatPaise(discount)}` : '') +
     ` · Del ${formatPaise(order.delivery_fee_paise ?? 0)}\n` +
     `Total ${formatPaise(order.total_paise)}\n` +
-    `${order.address || '—'}${orderPinLine(order)}\n` +
+    `${order.address || '—'}${orderPinLine(order)}${orderReviewLine(order)}\n` +
     `Waiting for payment — check admin if stuck.`
   );
 }
@@ -127,7 +133,7 @@ export function formatCodConfirmedAlert(order) {
     `${formatLinesText(items, { withPrices: true })}\n` +
     `Total ${formatPaise(order.total_paise)}\n` +
     `Collect ${formatPaise(due)} ${pickup ? 'at pickup' : 'on delivery'}\n` +
-    `${order.address || '—'}${orderPinLine(order)}\n` +
+    `${order.address || '—'}${orderPinLine(order)}${orderReviewLine(order)}\n` +
     `Ready for kitchen — do not treat as online paid.`
   );
 }
@@ -154,7 +160,7 @@ export function formatPaidOrderAlert(order, { via = 'payment' } = {}) {
     `${who}${order.phone}\n` +
     `${formatLinesText(items, { withPrices: true })}\n` +
     `Total ${formatPaise(order.total_paise)}\n` +
-    `${order.address || '—'}${orderPinLine(order)}\n` +
+    `${order.address || '—'}${orderPinLine(order)}${orderReviewLine(order)}\n` +
     `Ready for kitchen / delivery.`
   );
 }
@@ -209,7 +215,7 @@ export function formatRevisedBillAlert(order, revision = {}) {
     `Items now:\n${formatLinesText(items, { withPrices: true })}\n` +
     `${money}` +
     (revision.note ? `\nNote: ${revision.note}` : '') +
-    `\n${order.address || '—'}${orderPinLine(order)}\n` +
+    `\n${order.address || '—'}${orderPinLine(order)}${orderReviewLine(order)}\n` +
     `Customer WhatsApp updated — pack / collect against this bill.`
   );
 }
@@ -218,7 +224,7 @@ export function formatOrderKitchenPackLine(order) {
   const svc = order.service_label || order.service_date;
   return (
     `${order.order_ref} · ${formatLinesText(getOrderLines(order), { withPrices: true })}\n` +
-    `${order.phone}\n${order.address || '—'}${orderPinLine(order)}\n` +
+    `${order.phone}\n${order.address || '—'}${orderPinLine(order)}${orderReviewLine(order)}\n` +
     `Pay ${formatPaise(order.total_paise)} · ${order.status}` +
     (svc ? `\nService: ${svc}` : '')
   );
@@ -245,7 +251,7 @@ export function formatRiderDeliveryAlert(order, { heading = '🛵 Delivery' } = 
     (svc ? ` · ${svc}` : '') +
     `\n${who}${order.phone}\n` +
     `${formatLinesText(items, { withPrices: true })}\n` +
-    `${order.address || '—'}${orderPinLine(order)}\n` +
+    `${order.address || '—'}${orderPinLine(order)}${orderReviewLine(order)}\n` +
     `${money} · ${order.status || '—'}`
   );
 }

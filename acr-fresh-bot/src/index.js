@@ -12,11 +12,21 @@ import { mountRider } from './riders/routes.js';
 import { mountStorefront } from './storefront/routes.js';
 import { isRazorpayReady } from './razorpay.js';
 import { isDinnerOpen, isLunchOpen, mealCutoffLabel, nowIst } from './cutoffs.js';
+import { kitchenCoords } from './geo.js';
 import { runAdminPingReminderSchedule } from './admin/ping-reminder.js';
 import { runBuyListSchedule } from './orders/buy-list.js';
 import { resolveFromRoot } from './paths.js';
+import { adminAuth } from './admin-auth.js';
+import { requireWebhookSignature, warnIfWebhookSignatureDisabled } from './webhook-signature.js';
 
 await initDb();
+try {
+  const hub = kitchenCoords();
+  console.log(`[geo] delivery hub lat=${hub.lat} lng=${hub.lng} maxKm=${config.maxDeliveryKm}`);
+} catch (err) {
+  console.error('[geo] BAD kitchen coordinates — fix KITCHEN_LAT / KITCHEN_LNG', err.message || err);
+}
+
 
 // Unpaid orders are NOT auto-cancelled — admin cancels manually only.
 setInterval(runAdminPingReminderSchedule, 60 * 1000);
@@ -57,6 +67,8 @@ app.get('/health', async (_req, res) => {
     env: config.nodeEnv,
     ist: nowIst().dayDateLabel,
     bypassCutoffs: config.bypassCutoffs,
+    kitchenHub: (() => { try { return kitchenCoords(); } catch { return null; } })(),
+    maxDeliveryKm: config.maxDeliveryKm,
     lunchOpen: isLunchOpen(),
     dinnerOpen: isDinnerOpen(),
     lunchCutoff: mealCutoffLabel('lunch'),
@@ -90,7 +102,7 @@ app.get('/webhook', (req, res) => {
   res.sendStatus(403);
 });
 
-app.post('/webhook', async (req, res) => {
+app.post('/webhook', requireWebhookSignature, async (req, res) => {
   res.sendStatus(200);
   try {
     await handleMarketingStatuses(req.body).catch(err => console.error('Marketing status update failed', err.message));
@@ -115,7 +127,8 @@ app.post('/webhook', async (req, res) => {
   }
 });
 
-app.post('/simulate', async (req, res) => {
+// /simulate injects inbound messages as any phone: local dev only, never in production.
+if (!config.isProduction) app.post('/simulate', async (req, res) => {
   const from = req.body?.from || '919999999999';
   const text = req.body?.text || 'Hi';
   const profileName = req.body?.profileName || req.body?.profile_name || null;
@@ -129,9 +142,12 @@ app.post('/simulate', async (req, res) => {
   res.json({ ok: true });
 });
 
-app.get('/orders', async (_req, res) => {
+// Admin auth (Bearer header only). Orders contain customer PII.
+app.get('/orders', adminAuth, async (_req, res) => {
   res.json(await getDb().listOrders(50));
 });
+
+warnIfWebhookSignatureDisabled();
 
 app.listen(config.port, () => {
   console.log(`${config.businessName} on http://127.0.0.1:${config.port}`);

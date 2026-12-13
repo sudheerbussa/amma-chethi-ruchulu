@@ -171,7 +171,7 @@ Slot lines in `slotStatusText()` (Telugu): ఈరోజు, గంటవార�
 | A1 | Saved addresses | `{cart}\n\nPick a saved address, or New address.` | `{cart}\n\nసేవ్డ్ అడ్రస్ ఎంచుకోండి లేదా *New address*.` | `{cart}\n\nPick saved address or New.` |
 | A2 | New / pin ask | `📍 Share your delivery pin below, or type tower / flat / landmark.` | `📍 డెలివరీ పిన్ పంపండి (లేదా టవర్ / ఫ్లాట్ / ల్యాండ్‌మార్క్ రాయండి).` | `📍 Share delivery pin (or type landmark).` |
 | A3 | Pin OK | `📍 Pin OK · ~{km} · {zone}` | `📍 పిన్ OK · ~{km} · {zone}` | Keep short EN |
-| A4 | Out of range | Long Tenali km apology | `క్షమించండి — ~{km}. మేము తెనాలి ~{max} కి.మీ వరకే. దగ్గరి పిన్ పంపండి.` | `Sorry — ~{km}. We deliver within ~{max} km of Tenali.` |
+| A4 | Out of range (order still accepted, flagged for admin) | `📍 ~{km} — Currently serving Guntur only. We'll still take your order — our team will call to confirm your location.` | `📍 ~{km} — ప్రస్తుతం మేము గుంటూరులో మాత్రమే డెలివరీ చేస్తున్నాము.` | `Currently serving Guntur only — we'll call to confirm.` |
 | A5 | Short address | `Please send a fuller address…` | `పూర్తి అడ్రస్ రాయండి (టవర్ / ఫ్లాట్ / ల్యాండ్‌మార్క్).` | `Send fuller address (tower / flat / landmark).` |
 | A6 | Confirm saved pin (Flow) | `📍 Confirm delivery pin\n… Use it or send a new pin.` | `📍 డెలివరీ పిన్ నిర్ధారించండి\n{landmark}\n*Use saved pin* లేదా *New pin*.` | `📍 Confirm pin\nUse saved or send new.` |
 | A7 | Pin-only trap | `Please share your *map pin*…` | `దయచేసి *map pin* పంపండి. రద్దు: *Start over*.` | `Please share your *map pin*. Cancel: Start over.` |

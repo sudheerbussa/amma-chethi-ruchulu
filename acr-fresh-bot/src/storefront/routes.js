@@ -1,3 +1,5 @@
+import { DEFAULT_ZONE_ID, SERVING_AREA, publicDeliveryZones, zoneIds, zoneFeeLabel, zoneTitle } from '../delivery-zones.js';
+import { assessLocation } from '../location-review.js';
 /**
  * Public Fresh storefront APIs — browse, hourly slots (tomorrow onwards, inside delivery windows), zone, checkout.
  */
@@ -25,7 +27,7 @@ import {
   getSlotLeadMinutes,
 } from '../ops-settings.js';
 import { dishImagePublicUrl } from '../dish-images.js';
-import { deliveryZoneFromPin, resolveGoogleMapsLocation } from '../geo.js';
+import { deliveryZoneFromPin, resolveGoogleMapsLocation, zoneBandLabel, zoneFeePaise } from '../geo.js';
 import { createManualOrder } from '../orders/create-manual.js';
 import { isRazorpayReady, publicPayUrl } from '../razorpay.js';
 import { sessionFromStorefrontToken, verifyStorefrontToken } from './link.js';
@@ -405,6 +407,9 @@ export function mountStorefront(app) {
           `List లో లేని items / emergency groceries కావాలంటే call చేయండి: ${callDisplay}`,
         categories,
         items,
+        // Zones / fees come from delivery-zones.js so the page never hard-codes them.
+        deliveryZones: publicDeliveryZones(),
+        servingArea: { ...SERVING_AREA, max_km: Number(config.maxDeliveryKm) || 12 },
         checkout: true,
         razorpay: isRazorpayReady(),
         notice: orderingOpen
@@ -482,13 +487,13 @@ export function mountStorefront(app) {
         return;
       }
       const cust = await getDb().getCustomer(phone);
+      // Never resurface pins outside the current hub service area (e.g. saves from before the Guntur move).
       const addresses = (cust?.addresses || [])
         .filter((a) => a && (a.text || (a.lat != null && a.lng != null)))
         .slice()
         .sort((a, b) =>
           String(b.last_used_at || '').localeCompare(String(a.last_used_at || '')),
         )
-        .slice(0, 5)
         .map((a) => {
           let lat = a.lat != null ? Number(a.lat) : null;
           let lng = a.lng != null ? Number(a.lng) : null;
@@ -498,6 +503,20 @@ export function mountStorefront(app) {
               lat = recovered.lat;
               lng = recovered.lng;
             } else {
+              lat = null;
+              lng = null;
+            }
+          }
+          if (Number.isFinite(lat) && Number.isFinite(lng)) {
+            try {
+              const z = deliveryZoneFromPin(lat, lng);
+              if (!z.withinService) {
+                lat = null;
+                lng = null;
+              } else {
+                a = { ...a, zone: z.zone };
+              }
+            } catch {
               lat = null;
               lng = null;
             }
@@ -515,7 +534,9 @@ export function mountStorefront(app) {
             last_used_at: a.last_used_at || null,
             has_pin: lat != null && lng != null,
           };
-        });
+        })
+        .filter((a) => a.text || a.has_pin)
+        .slice(0, 5);
       res.setHeader('Cache-Control', 'no-store');
       res.json({
         ok: true,
@@ -536,13 +557,28 @@ export function mountStorefront(app) {
       res.status(400).json({ ok: false, error: 'lat and lng required' });
       return;
     }
-    const z = deliveryZoneFromPin(lat, lng);
+    let z;
+    try {
+      z = deliveryZoneFromPin(lat, lng);
+    } catch (err) {
+      console.error('[storefront] zone hub config', err.message || err);
+      res.status(500).json({ ok: false, error: 'Delivery hub not configured' });
+      return;
+    }
+    if (!Number.isFinite(z.km)) {
+      res.status(400).json({ ok: false, error: 'Invalid coordinates' });
+      return;
+    }
     res.json({
       ok: true,
       km: Math.round(z.km * 10) / 10,
       zone: z.zone,
+      zone_title: zoneTitle(z.zone),
+      fee_label: zoneFeeLabel(z.zone),
       withinService: z.withinService,
-      maxKm: config.maxDeliveryKm,
+      maxKm: z.maxKm,
+      // Hub echoed so we can confirm fees are measured from the Guntur office, not an old pin.
+      hub: z.hub,
     });
   });
 
@@ -635,15 +671,18 @@ export function mountStorefront(app) {
         return;
       }
 
-      let deliveryZone = 'z1';
+      let deliveryZone = DEFAULT_ZONE_ID;
       let pinLat;
       let pinLng;
+      // Never block on location: a far, missing or unreadable pin goes through and is flagged for admin review.
+      const review = assessLocation(hasPin ? lat : null, hasPin ? lng : null);
+      const picked = String(body.delivery_zone || body.zone || '').trim().toLowerCase();
+      const pickedOk = [...zoneIds(), 'flat'].includes(picked);
       if (hasPin) {
         const z = deliveryZoneFromPin(lat, lng);
-        // Phone GPS is often km off — a far pin never blocks the order; fee from the picked distance, staff confirm.
-        const picked = String(body.delivery_zone || body.zone || '').trim().toLowerCase();
+        // Phone GPS is often km off — fee comes from the picked distance when the pin looks far; staff confirm.
         const farPin = !z.withinService;
-        deliveryZone = farPin ? (['z1', 'z2', 'z3', 'flat'].includes(picked) ? picked : 'z3') : z.zone;
+        deliveryZone = farPin ? (pickedOk ? picked : 'z3') : z.zone;
         if (!farPin) {
           pinLat = lat;
           pinLng = lng;
@@ -652,22 +691,12 @@ export function mountStorefront(app) {
         if (!address.includes('maps.google')) {
           address = `${address}\n📍 ${maps}`.trim();
         }
-        if (farPin) {
+        if (farPin && Number.isFinite(z.km)) {
           address = `${address}\n⚠️ Pin shows ~${z.km.toFixed(1)} km (outside area) — call customer to confirm location`;
         }
       } else {
-        const zoneRaw = String(body.delivery_zone || body.zone || '')
-          .trim()
-          .toLowerCase();
-        if (['z1', 'z2', 'z3', 'flat'].includes(zoneRaw)) {
-          deliveryZone = zoneRaw;
-        } else {
-          res.status(400).json({
-            ok: false,
-            error: 'Share a location pin (optional) or pick delivery distance (0–3 / 3–6 / 6+ km).',
-          });
-          return;
-        }
+        // No pin: use the distance the customer picked, else the default zone — admin reviews either way.
+        deliveryZone = pickedOk ? picked : DEFAULT_ZONE_ID;
       }
 
       const result = await createManualOrder({
@@ -676,6 +705,7 @@ export function mountStorefront(app) {
         delivery_slot: deliverySlot,
         delivery_zone: deliveryZone,
         address,
+        location_review: review,
         lat: pinLat,
         lng: pinLng,
         location_name: body.location_name,

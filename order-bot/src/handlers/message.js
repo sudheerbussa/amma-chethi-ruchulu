@@ -50,6 +50,8 @@ import {
   REFER_COMMANDS,
   WALLET_COMMANDS,
   isStaleOrderingState,
+  kitchenPaused,
+  kitchenPausedMessage,
   websiteModeAllows,
   websiteOrderingOnly,
 } from '../website-only.js';
@@ -3099,6 +3101,10 @@ async function sendStatus(phone) {
 /** Ordering lives on the website — one CTA with the signed link (wallet / phone prefill). */
 async function sendWebsiteOrderLink(phone) {
   await clearOrderingSession(getDb(), phone);
+  if (kitchenPaused()) {
+    await sendText(phone, kitchenPausedMessage());
+    return;
+  }
   const url = storefrontFoodUrl(phone);
   try {
     await sendCtaUrl(
@@ -3294,6 +3300,17 @@ export async function handleIncoming(msg) {
     kind: msg.kind || 'text',
     image: msg.image || null,
   })) return;
+
+  // Temporary kitchen pause — keep status / pay / help / feedback / wallet; block new orders
+  if (kitchenPaused()) {
+    if (await tryHandleFeedbackReply({ phone, text: raw })) return;
+    if (websiteModeAllows(lower, session.state)) {
+      // fall through to status / HELP / PAID / COD / WALLET handlers below
+    } else {
+      await sendText(phone, kitchenPausedMessage());
+      return;
+    }
+  }
 
   // Referral code ("Hi SHYAM27") before name / greeting traps, which would swallow it
   if (

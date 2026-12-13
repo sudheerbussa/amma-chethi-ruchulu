@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>Order — ACR Fresh</title>
-    <meta name="description" content="Order fresh vegetables and fruits in Tenali. Pick pack size, delivery hour, pay online." />
+    <meta name="description" content="Order fresh vegetables and fruits in Guntur. Pick pack size, delivery hour, pay online." />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=Fraunces:opsz,wght@9..144,700&display=swap" rel="stylesheet" />
@@ -229,7 +229,7 @@
     <header class="top">
       <div class="top-inner">
         <h1 class="brand">ACR Fresh</h1>
-        <p class="tag">Vegetables &amp; fruits · Tenali delivery</p>
+        <p class="tag">Vegetables &amp; fruits · Guntur delivery</p>
         <div class="pills" id="status"></div>
         <p class="call-hint" id="callHint">
           List లో లేని items / emergency groceries కావాలంటే call చేయండి:
@@ -304,6 +304,8 @@
         lng: null,
         zone: null,
         km: null,
+        zones: [], // delivery bands + fees — filled from /api/storefront/menu (single server-side source)
+        servingNotice: "Currently serving Guntur only",
         slot: "",
         slots: [],
         payment: "online",
@@ -633,7 +635,7 @@
               <label class="f" for="cPhone">WhatsApp number</label>
               <input class="f" id="cPhone" value="${esc(state.phone)}" inputmode="numeric" placeholder="10-digit mobile" autocomplete="tel" ${state.phoneLocked ? "readonly" : ""} />
               ${state.phoneLocked ? `<p class="hint">Number from WhatsApp link</p>` : ""}
-              <p class="hint" style="margin-top:0.75rem">Delivery only — we bring produce to your door in Tenali.</p>
+              <p class="hint" style="margin-top:0.75rem">Delivery only — we bring produce to your door in Guntur.</p>
             </div>`;
           return;
         }
@@ -659,19 +661,20 @@
               <div class="loc-actions">
                 <button type="button" class="ghost" id="useGps">Use my current location (optional)</button>
                 <label class="f" for="mapsPaste">Or paste Google Maps link / lat,lng (optional)</label>
-                <input class="f" id="mapsPaste" placeholder="https://maps.app.goo.gl/… or 16.24, 80.64" />
+                <input class="f" id="mapsPaste" placeholder="https://maps.app.goo.gl/… or 16.29, 80.45" />
                 <button type="button" class="ghost" id="usePaste">Use pasted location</button>
               </div>
               <label class="f" for="cZone">Delivery distance (if no pin)</label>
               <select class="f" id="cZone">
-                <option value="">— pick distance —</option>
-                <option value="z1" ${state.zone === "z1" && (state.lat == null || state.pinOutside) ? "selected" : ""}>0–3 km · ₹20</option>
-                <option value="z2" ${state.zone === "z2" && (state.lat == null || state.pinOutside) ? "selected" : ""}>3–6 km · ₹35</option>
-                <option value="z3" ${state.zone === "z3" && (state.lat == null || state.pinOutside) ? "selected" : ""}>Above 6 km · ₹50</option>
+                <option value="">— not sure · we will confirm by call —</option>
+                ${zoneOptionsHtml()}
               </select>`;
 
           el.wizBody.innerHTML = `
             <div class="card-box">
+              <div id="serveNote" style="background:#fff7e0;border:1px solid #f0d28a;border-radius:10px;padding:.55rem .75rem;margin-bottom:.75rem;font-size:.9rem">
+                📍 <strong>${esc(state.servingNotice)}</strong>. Outside Guntur or not sure of your location? You can still place the order — our team will call to confirm.
+              </div>
               ${savedBlock}
               ${useSaved ? "" : newBlock}
               <p id="zoneMsg" class="hint" style="margin-top:0.65rem">${
@@ -744,7 +747,7 @@
               <dd>${entries().map((x) => `${esc(x.name)} × ${x.qty}`).join("<br>")}</dd>
               <dt>Items total</dt><dd>${paise(foodPaise())}</dd>
               <dt>Name / phone</dt><dd>${esc(state.name || "—")} · ${esc(state.phone)}</dd>
-              <dt>Delivery</dt><dd>Zone ${esc(state.zone || "—")}${state.km != null ? ` · ~${state.km} km` : ""}</dd>
+              <dt>Delivery</dt><dd>${esc(zoneTitleText(state.zone) || "To be confirmed by call")}${state.zone && zoneFeeText(state.zone) ? ` · ${esc(zoneFeeText(state.zone))}` : ""}${state.km != null ? ` · ~${state.km} km` : ""}</dd>
               <dt>Address</dt><dd>${esc(state.address)}</dd>
               <dt>Slot</dt><dd>${esc(slotLabel)}</dd>
               ${referralRowHtml()}
@@ -770,6 +773,15 @@
             });
           });
         }
+      }
+
+      function zoneInfo(id) { return (state.zones || []).find((z) => z.id === id) || null; }
+      function zoneTitleText(id) { const z = zoneInfo(id); return z ? z.title : ""; }
+      function zoneFeeText(id) { const z = zoneInfo(id); return z ? z.fee_label : ""; }
+      function zoneOptionsHtml() {
+        return (state.zones || []).map((z) =>
+          `<option value="${esc(z.id)}" ${state.zone === z.id && (state.lat == null || state.pinOutside) ? "selected" : ""}>${esc(z.title)} · ${esc(z.fee_label)}</option>`
+        ).join("");
       }
 
       function showZoneMsg() {
@@ -849,7 +861,9 @@
               msg.textContent = `Pin shows ~${data.km} km — phone GPS can be off. Pick your delivery distance below; we will call to confirm.`;
             } else {
               msg.className = "ok";
-              msg.textContent = `Location OK · ~${data.km} km · zone ${data.zone}`;
+              const fee = data.fee_label || zoneFeeText(data.zone);
+              const band = (data.zone_title || zoneTitleText(data.zone)).toLowerCase();
+              msg.textContent = `Location OK · ~${data.km} km (${band}) · delivery ${fee}`;
             }
           }
         } catch {
@@ -960,14 +974,16 @@
           if (state.lat != null && state.lng != null && state.pinOutside) {
             const picked = $("cZone") ? $("cZone").value : "";
             if (["z1", "z2", "z3", "flat"].includes(picked)) { state.zone = picked; return ""; }
-            return "Your pin looks far (phone GPS can be off) — pick your delivery distance to continue.";
+            // Never block on location: far pins go through (default fee band) and admin reviews them.
+            return "";
           }
           if (state.lat != null && state.lng != null) return "";
           const zoneSel = $("cZone");
           if (zoneSel && zoneSel.value) state.zone = zoneSel.value;
           if (state.zone === "z1" || state.zone === "z2" || state.zone === "z3" || state.zone === "flat")
             return "";
-          return "Pick delivery distance, or set an optional location pin.";
+          // Unknown location never blocks ordering — the order is flagged for admin review instead.
+          return "";
         }
         if (state.step === "slot") {
           readSlot();
@@ -1207,6 +1223,8 @@
           state.byCode = Object.fromEntries(state.items.map((i) => [i.code, i]));
           state.categories = data.categories || [];
           state.minOrderPaise = Number(data.minOrderPaise) || 0;
+          if (Array.isArray(data.deliveryZones) && data.deliveryZones.length) state.zones = data.deliveryZones;
+          if (data.servingArea && data.servingArea.notice) state.servingNotice = data.servingArea.notice;
           if (data.leadMinutes) state.leadMinutes = Number(data.leadMinutes) || state.leadMinutes;
           if (data.whatsappUrl) {
             state.whatsappUrl = data.whatsappUrl;

@@ -26,6 +26,21 @@ export function websiteOrderingOnly() {
   return config.websiteOrderingOnly === true;
 }
 
+/** Temporary Food pause — set KITCHEN_PAUSED=1 in .env and restart. */
+export function kitchenPaused() {
+  return config.kitchenPaused === true;
+}
+
+/** Customer WhatsApp when Food kitchen is paused. */
+export function kitchenPausedMessage() {
+  return (
+    `🙏 *Amma Chethi Ruchulu — Kitchen temporarily closed*\n\n` +
+    `ఇప్పుడు food orders తీసుకోవడం లేదు. మేము తిరిగి open అయినప్పుడు మీకు తెలియజేస్తాం.\n\n` +
+    `Existing order కోసం *STATUS* type చేయండి.\n` +
+    `Help కావాలంటే *HELP*.`
+  );
+}
+
 /** True when the message should reach the normal handler (support / post-order / referral). */
 export function websiteModeAllows(lower, state) {
   if (HELP_STATES.has(state)) return true;

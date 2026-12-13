@@ -1,11 +1,11 @@
 /**
  * Admin delivery pricing mode.
  * - distance: classic z1/z2/z3 zone fees
- * - flat: single fee for all Tenali deliveries that day (skip km picker)
+ * - flat: single fee for all Guntur deliveries that day (skip km picker)
  * Optional day_override: force different mode for one IST calendar day.
  */
 
-import { DELIVERY_ZONES } from './menu.js';
+import { DELIVERY_ZONES, zoneRangeText } from './delivery-zones.js';
 import { formatPaise } from './orders/cart.js';
 import { config } from './config.js';
 import { DEFAULT_ETA } from './delivery-track.js';
@@ -130,5 +130,5 @@ export function deliveryModeLabel(effective) {
   if (effective?.mode === DELIVERY_MODES.flat) {
     return `Flat delivery ${formatPaise(effective.flat_paise)}`;
   }
-  return 'Delivery by distance (0–3 / 3–6 / 6+ km)';
+  return `Delivery by distance (${zoneRangeText()})`;
 }

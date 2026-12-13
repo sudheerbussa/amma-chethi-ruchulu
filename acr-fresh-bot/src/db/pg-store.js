@@ -26,7 +26,7 @@ import {
   normalizeOpsSettings,
   effectiveMinOrderPaise,
 } from '../ops-settings.js';
-import { locationsNear } from '../geo.js';
+import { deliveryZoneFromPin, locationsNear } from '../geo.js';
 import {
   PRICE_BOARD_SEED_20260906,
   seedRowsToDbRows,
@@ -924,9 +924,26 @@ export async function createPgStore(databaseUrl) {
     async saveCustomerAddress(phone, addr) {
       const p = String(phone || '');
       const text = String(addr?.text || '').trim();
-      const lat = addr?.lat != null ? Number(addr.lat) : null;
-      const lng = addr?.lng != null ? Number(addr.lng) : null;
-      const hasPin = Number.isFinite(lat) && Number.isFinite(lng);
+      let lat = addr?.lat != null ? Number(addr.lat) : null;
+      let lng = addr?.lng != null ? Number(addr.lng) : null;
+      let hasPin = Number.isFinite(lat) && Number.isFinite(lng);
+      // Never save a pin outside the current hub service area (blocks old pre-Guntur pins after the hub move).
+      if (hasPin) {
+        try {
+          const z = deliveryZoneFromPin(lat, lng);
+          if (!z.withinService) {
+            lat = null;
+            lng = null;
+            hasPin = false;
+          } else if (addr) {
+            addr.zone = z.zone;
+          }
+        } catch {
+          lat = null;
+          lng = null;
+          hasPin = false;
+        }
+      }
       if (text.length < 8 && !hasPin) return null;
 
       const cur = (await this.getCustomer(p)) || {
@@ -1111,6 +1128,22 @@ export async function createPgStore(databaseUrl) {
     async findOrderByRef(orderRef) {
       const ref = String(orderRef || '').trim().toUpperCase();
       const res = await q(`SELECT * FROM orders WHERE UPPER(order_ref) = $1`, [ref]);
+      return mapOrder(res.rows[0]);
+    },
+    /**
+     * Direct lookup of the order a Razorpay order id was created for.
+     * Matches the latest id (meta.razorpay_order_id) or any id in meta.razorpay_orders.
+     */
+    async findOrderByRazorpayOrderId(razorpayOrderId) {
+      const id = String(razorpayOrderId || '').trim();
+      if (!id) return null;
+      const res = await q(
+        'SELECT * FROM orders ' +
+          "WHERE meta->>'razorpay_order_id' = $1 " +
+          "OR (jsonb_typeof(meta->'razorpay_orders') = 'object' AND meta->'razorpay_orders' ? $1) " +
+          'ORDER BY id DESC LIMIT 1',
+        [id],
+      );
       return mapOrder(res.rows[0]);
     },
     async nextOrderRef(_meal, serviceIso) {

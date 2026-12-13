@@ -1132,6 +1132,7 @@
         justify-content: flex-end;
         margin-top: 0.75rem;
       }
+          .loc-review { margin-top: 6px; padding: 5px 8px; border-radius: 8px; background: #fff3cd; border: 1px solid #f0c36d; color: #7a4b00; font-size: 12.5px; line-height: 1.35; }
     </style>
   </head>
   <body>
@@ -1852,7 +1853,7 @@
               <div>
                 <label for="delMode">Default mode</label>
                 <select id="delMode">
-                  <option value="distance">Distance (0–3 / 3–6 / 6+ km)</option>
+                  <option value="distance">Distance (0–2 / 2–4 / 4+ km)</option>
                   <option value="flat">Flat rate (all addresses)</option>
                 </select>
               </div>
@@ -1874,7 +1875,7 @@
             </div>
             <p class="msg" id="deliveryMsg"></p>
             <p class="sub" style="margin-top:0.75rem;">
-              Distance days: customer picks km band (₹30 / ₹45 / ₹60). Flat days: no km question; one fee for all.
+              Distance days: customer picks km band (₹25 / ₹35 / ₹50). Flat days: no km question; one fee for all.
               Free-delivery offers still waive fee when cart qualifies.
             </p>
             <h2 style="margin-top:1.25rem">Delivery tracking</h2>
@@ -1889,15 +1890,15 @@
                 <input id="delTrackPhone" type="tel" placeholder="8886128995" />
               </div>
               <div>
-                <label for="delEtaZ1">ETA 0–3 km (min)</label>
+                <label for="delEtaZ1">ETA 0–2 km (min)</label>
                 <input id="delEtaZ1" type="number" min="5" max="180" step="1" value="25" />
               </div>
               <div>
-                <label for="delEtaZ2">ETA 3–6 km (min)</label>
+                <label for="delEtaZ2">ETA 2–4 km (min)</label>
                 <input id="delEtaZ2" type="number" min="5" max="180" step="1" value="40" />
               </div>
               <div>
-                <label for="delEtaZ3">ETA 6+ km (min)</label>
+                <label for="delEtaZ3">ETA 4+ km (min)</label>
                 <input id="delEtaZ3" type="number" min="5" max="180" step="1" value="55" />
               </div>
               <div>
@@ -2477,6 +2478,41 @@
           return false;
         }
       }
+      /** Authenticated download (token stays in the Authorization header, never in a URL). */
+      async function downloadAuthed(url, fallbackName) {
+        const res = await fetch(url, { headers: { Authorization: 'Bearer ' + token() } });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.error || res.statusText || 'Download failed');
+        }
+        const cd = res.headers.get('Content-Disposition') || '';
+        const m = /filename="?([^";]+)"?/i.exec(cd);
+        const blob = await res.blob();
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = (m && m[1]) || fallbackName || 'download';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      }
+      /** Poster previews are behind admin auth: fetch with the header and show via a blob URL. */
+      async function loadPosterImage(img, slot, stamp) {
+        const seq = (img._posterSeq = (img._posterSeq || 0) + 1);
+        try {
+          const res = await fetch('/admin/api/posters/' + slot + '/image?t=' + encodeURIComponent(stamp || Date.now()), {
+            headers: { Authorization: 'Bearer ' + token() },
+          });
+          if (!res.ok) throw new Error('poster ' + res.status);
+          const url = URL.createObjectURL(await res.blob());
+          if (seq !== img._posterSeq) { URL.revokeObjectURL(url); return; }
+          if (img._blobUrl) URL.revokeObjectURL(img._blobUrl);
+          img._blobUrl = url;
+          img.src = url;
+        } catch {
+          if (seq === img._posterSeq) img.removeAttribute('src');
+        }
+      }
       function token() { return lsGet('acr_admin_token'); }
       function setToken(v) {
         lsSet('acr_admin_token', v || '');
@@ -2702,7 +2738,7 @@
         if (meta) meta.textContent = kb + ' KB' + (when ? ' · updated ' + when : '');
         if (img) {
           img.hidden = false;
-          img.src = '/admin/api/posters/' + slot + '/image?token=' + encodeURIComponent(token()) + '&t=' + encodeURIComponent(info.updated_at || Date.now());
+          loadPosterImage(img, slot, info.updated_at);
         }
       }
       function renderFullPagesStatus() {
@@ -2932,12 +2968,7 @@
         loadReferrals().catch((e) => showMsg(e.message || 'Referrals load failed'));
       });
       document.getElementById('refCsvBtn')?.addEventListener('click', () => {
-        const a = document.createElement('a');
-        a.href = '/admin/api/referrals/export.csv?token=' + encodeURIComponent(token());
-        a.download = '';
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
+        downloadAuthed('/admin/api/referrals/export.csv', 'acr-referrals.csv').catch((e) => showMsg(e.message || 'Download failed'));
       });
       document.getElementById('refSaveBtn')?.addEventListener('click', async () => {
         const out = document.getElementById('refSettingsMsg');
@@ -3153,9 +3184,16 @@
         return ' <a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">📍 Open pin</a>';
       }
 
+      // Orders are never blocked for far / missing locations — they are flagged here for admin to confirm or cancel.
+      function orderReviewBadgeHtml(o) {
+        if (!o || !o.location_review_needed) return '';
+        const why = o.location_review_reason || 'Location needs review';
+        return '<div class="loc-review" title="' + esc(why) + '">⚠️ <strong>Location review</strong> — ' + esc(why) + '</div>';
+      }
+
       function orderAddressHtml(o) {
         if (!o?.address && !orderPinUrl(o)) return '';
-        return esc(o.address || '—') + orderPinLinkHtml(o);
+        return esc(o.address || '—') + orderPinLinkHtml(o) + orderReviewBadgeHtml(o);
       }
 
       function waSessionHint(lastCustomerAt) {
@@ -4003,7 +4041,7 @@
             '</div></td>' +
             '<td>' + phoneLink(o.phone) + '<div class="sub">' +
             esc((o.customer_name ? o.customer_name + ' · ' : '') + (o.address || '')) +
-            orderPinLinkHtml(o) + '</div></td>' +
+            orderPinLinkHtml(o) + '</div>' + orderReviewBadgeHtml(o) + '</td>' +
             '<td><div class="actions">' + (actionBtns(o) || '—') + '</div></td></tr>';
         }).join('') || '<tr><td colspan="5" class="sub">No matching orders</td></tr>';
         fillCards(
@@ -5362,8 +5400,7 @@
             ensurePriceBoardDate();
             const day = document.getElementById('priceBoardDate')?.value;
             const res = await fetch(
-              '/admin/api/price-board/export.csv?date=' + encodeURIComponent(day) +
-              '&token=' + encodeURIComponent(token()),
+              '/admin/api/price-board/export.csv?date=' + encodeURIComponent(day),
               { headers: { Authorization: 'Bearer ' + token() } },
             );
             if (!res.ok) {
@@ -6321,22 +6358,15 @@
         const q = new URLSearchParams({
           scope,
           limit: '5000',
-          token: token(),
         });
         const url = '/admin/api/customers/export.csv?' + q.toString();
         if (out) {
           out.className = 'msg ok';
           out.textContent = 'Downloading CSV…';
         }
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = '';
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => {
-          if (out) out.textContent = 'Download started — Phone, Name, Date, Address (latest first).';
-        }, 400);
+        downloadAuthed(url, 'acr-customers.csv')
+          .then(() => { if (out) out.textContent = 'Download started — Phone, Name, Date, Address (latest first).'; })
+          .catch((e) => { if (out) { out.className = 'msg err'; out.textContent = e.message || 'Download failed'; } });
       });
 
       document.getElementById('selectAllCust').onclick = () => {

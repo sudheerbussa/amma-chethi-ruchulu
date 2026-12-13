@@ -73,6 +73,23 @@ export async function createRazorpayOrder({ amountPaise, receipt, notes = {} }) 
   };
 }
 
+/** Read an existing Razorpay order (amount, notes). Returns null on any failure. */
+export async function fetchRazorpayOrder(razorpayOrderId) {
+  if (!isRazorpayReady()) return null;
+  const id = String(razorpayOrderId || '').trim();
+  if (!/^order_[A-Za-z0-9]+$/.test(id)) return null;
+  try {
+    const res = await fetch(RAZORPAY_ORDERS_URL + '/' + id, {
+      headers: { Authorization: authHeader() },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
 function timingSafeEqualHex(a, b) {
   try {
     const bufA = Buffer.from(String(a), 'utf8');

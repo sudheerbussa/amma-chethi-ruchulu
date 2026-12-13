@@ -14,6 +14,8 @@ import { isRazorpayReady } from './razorpay.js';
 import { isDinnerOpen, isLunchOpen, mealCutoffLabel, nowIst } from './cutoffs.js';
 import { runAdminPingReminderSchedule } from './admin/ping-reminder.js';
 import { resolveFromRoot } from './paths.js';
+import { adminAuth } from './admin-auth.js';
+import { requireWebhookSignature, warnIfWebhookSignatureDisabled } from './webhook-signature.js';
 
 await initDb();
 
@@ -71,6 +73,7 @@ app.get('/health', async (_req, res) => {
     env: config.nodeEnv,
     ist: nowIst().dayDateLabel,
     bypassCutoffs: config.bypassCutoffs,
+    kitchenPaused: config.kitchenPaused,
     lunchOpen: isLunchOpen(),
     dinnerOpen: isDinnerOpen(),
     lunchCutoff: mealCutoffLabel('lunch'),
@@ -106,13 +109,17 @@ app.get('/webhook', (req, res) => {
   res.sendStatus(403);
 });
 
-app.post('/webhook', async (req, res) => {
+app.post('/webhook', requireWebhookSignature, async (req, res) => {
   res.sendStatus(200);
   try {
     const routeId = webhookPhoneNumberId(req.body);
     if (config.freshPhoneNumberId && routeId === config.freshPhoneNumberId) {
       console.log('Webhook forward → acr-fresh-bot', routeId);
-      await forwardWebhook(req.body, config.freshWebhookForwardUrl);
+      // Forward the exact bytes + Meta signature so Fresh can verify X-Hub-Signature-256 itself.
+      await forwardWebhook(req.body, config.freshWebhookForwardUrl, {
+        rawBody: req.rawBody,
+        signature: req.headers['x-hub-signature-256'],
+      });
       return;
     }
     const field = req.body?.entry?.[0]?.changes?.[0]?.field;
@@ -136,7 +143,8 @@ app.post('/webhook', async (req, res) => {
   }
 });
 
-app.post('/simulate', async (req, res) => {
+// /simulate injects inbound messages as any phone: local dev only, never in production.
+if (!config.isProduction) app.post('/simulate', async (req, res) => {
   const from = req.body?.from || '919999999999';
   const text = req.body?.text || 'Hi';
   const profileName = req.body?.profileName || req.body?.profile_name || null;
@@ -150,9 +158,12 @@ app.post('/simulate', async (req, res) => {
   res.json({ ok: true });
 });
 
-app.get('/orders', async (_req, res) => {
+// Admin auth (Bearer header only). Orders contain customer PII.
+app.get('/orders', adminAuth, async (_req, res) => {
   res.json(await getDb().listOrders(50));
 });
+
+warnIfWebhookSignatureDisabled();
 
 app.listen(config.port, () => {
   console.log(`${config.businessName} order-bot on http://127.0.0.1:${config.port}`);

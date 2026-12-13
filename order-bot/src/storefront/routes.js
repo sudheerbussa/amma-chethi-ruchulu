@@ -175,7 +175,7 @@ export function mountStorefront(app) {
       }));
 
       const wa = orderWhatsappDigits();
-      const orderingOpen = websiteSlots().length > 0;
+      const orderingOpen = !config.kitchenPaused && websiteSlots().length > 0;
       const deliveryWindow = `${minutesLabel(DAY_SLOT_WINDOW.startMin)}–${minutesLabel(DAY_SLOT_WINDOW.endMin)}`;
       const minOrder = Number(await db.getMinOrderPaise(nowIst().isoDate)) || 0;
 
@@ -200,9 +200,11 @@ export function mountStorefront(app) {
         phase: 3,
         checkout: true,
         razorpay: isRazorpayReady(),
-        notice: orderingOpen
-          ? 'Add items → pick a delivery slot (today or tomorrow) → pay online.'
-          : 'Online ordering is closed for now — call or WhatsApp to confirm.',
+        notice: config.kitchenPaused
+          ? 'Kitchen temporarily closed — food orders will reopen soon.'
+          : orderingOpen
+            ? 'Add items → pick a delivery slot (today or tomorrow) → pay online.'
+            : 'Online ordering is closed for now — call or WhatsApp to confirm.',
       });
     } catch (err) {
       console.error('[storefront] menu failed', err);
@@ -396,6 +398,10 @@ export function mountStorefront(app) {
 
   app.post('/api/storefront/checkout', async (req, res) => {
     try {
+      if (config.kitchenPaused) {
+        res.status(503).json({ ok: false, error: 'Kitchen temporarily closed — food orders will reopen soon.' });
+        return;
+      }
       if (!allowCheckout(req)) {
         res.status(429).json({ ok: false, error: 'Too many checkout attempts. Try again later.' });
         return;

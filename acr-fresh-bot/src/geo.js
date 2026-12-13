@@ -2,6 +2,10 @@
 
 import { OpenLocationCode } from 'open-location-code';
 import { config } from './config.js';
+import { zoneFromDistanceKm, zoneFeePaise, zoneBandLabel } from './delivery-zones.js';
+
+// Zone bands / fees / labels live in delivery-zones.js (single source of truth).
+export { zoneFromDistanceKm, zoneFeePaise, zoneBandLabel };
 
 const PLUS_CODE_RE = /[23456789CFGHJMPQRVWX]{2,8}\+[23456789CFGHJMPQRVWX]{2,3}/i;
 
@@ -18,27 +22,47 @@ export function haversineKm(lat1, lon1, lat2, lon2) {
   return EARTH_RADIUS_KM * 2 * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x));
 }
 
-/** Map straight-line km to z1/z2/z3 bands. */
-export function zoneFromDistanceKm(km) {
-  const d = Number(km);
-  if (!Number.isFinite(d) || d < 0) return 'z2';
-  if (d <= 3) return 'z1';
-  if (d <= 6) return 'z2';
-  return 'z3';
-}
 
+
+/**
+ * Delivery hub from env (KITCHEN_LAT / KITCHEN_LNG).
+ * Rejects NaN / swapped / out-of-range values so a bad .env cannot silently skew every fee.
+ */
 export function kitchenCoords() {
-  return { lat: config.kitchenLat, lng: config.kitchenLng };
+  const lat = Number(config.kitchenLat);
+  const lng = Number(config.kitchenLng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    throw new Error('KITCHEN_LAT / KITCHEN_LNG must be numbers');
+  }
+  // India-ish bounds — catches lat/lng accidentally swapped (would be ~80, ~16).
+  if (lat < 6 || lat > 38 || lng < 68 || lng > 98) {
+    throw new Error(
+      `Kitchen coordinates out of range (lat=${lat}, lng=${lng}). Check KITCHEN_LAT / KITCHEN_LNG are not swapped.`,
+    );
+  }
+  return { lat, lng };
 }
 
-/** Distance from customer pin to kitchen + zone id. */
+/** Distance from customer pin to kitchen + zone id (straight-line km). */
 export function deliveryZoneFromPin(lat, lng) {
+  const la = Number(lat);
+  const lo = Number(lng);
+  if (!Number.isFinite(la) || !Number.isFinite(lo)) {
+    return { km: NaN, zone: 'z2', withinService: false, hub: null };
+  }
+  if (la < -90 || la > 90 || lo < -180 || lo > 180) {
+    return { km: NaN, zone: 'z2', withinService: false, hub: null };
+  }
   const kitchen = kitchenCoords();
-  const km = haversineKm(lat, lng, kitchen.lat, kitchen.lng);
+  const km = haversineKm(la, lo, kitchen.lat, kitchen.lng);
+  const maxKm = Number(config.maxDeliveryKm);
+  const cap = Number.isFinite(maxKm) && maxKm > 0 ? maxKm : 12;
   return {
     km,
     zone: zoneFromDistanceKm(km),
-    withinService: km <= config.maxDeliveryKm,
+    withinService: km <= cap,
+    hub: kitchen,
+    maxKm: cap,
   };
 }
 

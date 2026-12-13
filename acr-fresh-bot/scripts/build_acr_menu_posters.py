@@ -134,7 +134,7 @@ def header(draw: ImageDraw.ImageDraw, title: str, subtitle: str, accent: tuple[i
 
 def footer(draw: ImageDraw.ImageDraw, y: int = 1260, website: str = ORDER_BOT_HOST) -> None:
     draw.rectangle((0, y, W, H), fill=MAROON)
-    draw.text((MARGIN, y + 24), "Order on WhatsApp · Tenali delivery", font=font(20, True), fill=WHITE)
+    draw.text((MARGIN, y + 24), "Order on WhatsApp · Guntur delivery", font=font(20, True), fill=WHITE)
     draw.text((MARGIN, y + 58), f"9823583498  ·  {website}", font=font(18), fill=GOLD)
 
 
@@ -179,7 +179,7 @@ def section_title(draw: ImageDraw.ImageDraw, y: int, text: str) -> int:
 
 def poster_master(out: Path) -> None:
     img, draw = new_canvas()
-    y = header(draw, "TODAY'S MENU", "Tenali homely Andhra · lunch & dinner", GOLD)
+    y = header(draw, "TODAY'S MENU", "Guntur homely Andhra · lunch & dinner", GOLD)
     tiles = [
         ("🟢 VEG", "Pappu · fry · curry\nfrom ₹30", GREEN),
         ("🔴 NON-VEG", "Egg · chicken · fish\n· mutton", RED),
@@ -289,7 +289,7 @@ def poster_cta(out: Path) -> None:
     y2 = y + len(steps) * row_h + 12
     for line in [
         "✓  Homely Andhra · Amma kitchen",
-        "✓  Tenali delivery (0–3 / 3–6 / 6+ km)",
+        "✓  Guntur delivery (0–2 / 2–4 / 4+ km)",
         "✓  Online pay · live status updates",
     ]:
         draw.text((MARGIN, y2), line, font=font(20), fill=INK)

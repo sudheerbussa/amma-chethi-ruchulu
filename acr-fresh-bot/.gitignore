@@ -7,3 +7,7 @@ dist/
 node_modules/
 .flow-keys/
 *.pem
+
+# Customer PII exports — never commit
+backups/tenali-customers-*/
+backups/*-customers-*/

@@ -1,3 +1,4 @@
+import { locationReviewMeta } from '../location-review.js';
 /**
  * Admin / offline Fresh order create — same shape as WhatsApp finalizeOrder.
  */
@@ -277,6 +278,7 @@ export async function createManualOrder(body = {}) {
     delivery_mode: pricing.delivery_mode,
     delivery_settings_source: pricing.delivery_settings_source,
     delivery_slot: deliverySlot,
+    ...locationReviewMeta(body.location_review),
     created_via: viaWeb ? 'web_storefront' : 'admin_manual',
     offline: !viaWeb,
     ...(pricing.applied?.some((a) => a.id === 'referral_welcome')
