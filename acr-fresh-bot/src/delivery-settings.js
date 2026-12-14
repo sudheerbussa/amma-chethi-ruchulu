@@ -31,6 +31,9 @@ export function defaultDeliverySettings() {
     eta_minutes_z2: DEFAULT_ETA.z2,
     eta_minutes_z3: DEFAULT_ETA.z3,
     eta_minutes_flat: DEFAULT_ETA.flat,
+    // Item 4.5: free delivery above a minimum item value (off until admin switches it on).
+    free_delivery_enabled: false,
+    free_delivery_above_paise: 99900,
   };
 }
 
@@ -81,7 +84,32 @@ export function normalizeDeliverySettings(raw) {
     eta_minutes_z2: clampEta(raw.eta_minutes_z2 ?? base.eta_minutes_z2, DEFAULT_ETA.z2),
     eta_minutes_z3: clampEta(raw.eta_minutes_z3 ?? base.eta_minutes_z3, DEFAULT_ETA.z3),
     eta_minutes_flat: clampEta(raw.eta_minutes_flat ?? base.eta_minutes_flat, DEFAULT_ETA.flat),
+    free_delivery_enabled: raw.free_delivery_enabled === true || raw.free_delivery_enabled === 'true' || raw.free_delivery_enabled === 1,
+    free_delivery_above_paise: clampFreeAbove(raw.free_delivery_above_paise, base.free_delivery_above_paise),
   };
+}
+
+export const MAX_FREE_DELIVERY_ABOVE_PAISE = 10000000; // ₹1,00,000
+function clampFreeAbove(v, fallback) {
+  if (v == null || v === '') return fallback;
+  const n = Math.round(Number(v));
+  if (!Number.isFinite(n) || n < 0) return fallback;
+  return Math.min(MAX_FREE_DELIVERY_ABOVE_PAISE, n);
+}
+
+/** Item 4.5: public rule {enabled, above_paise} from stored settings. */
+export function freeDeliveryRule(settings) {
+  const s = normalizeDeliverySettings(settings);
+  return { enabled: Boolean(s.free_delivery_enabled) && s.free_delivery_above_paise > 0, above_paise: s.free_delivery_above_paise };
+}
+
+/**
+ * Item 4.5: the ONE place that decides free delivery by order value.
+ * itemsPaise = item subtotal AFTER discounts, BEFORE the delivery fee.
+ */
+export function qualifiesForFreeDelivery(itemsPaise, settings) {
+  const r = freeDeliveryRule(settings);
+  return r.enabled && Math.round(Number(itemsPaise) || 0) >= r.above_paise;
 }
 
 /** Effective mode for a given IST YYYY-MM-DD (service day or today). */

@@ -1,3 +1,7 @@
+import { clampLimit, normalizePaymentInput, normalizeRef, normalizeRefundInput, normalizeRefundPatch } from './ledger-shared.js';
+import { emptyFinance, isIsoDate, istDateOf } from './finance-shared.js';
+import { normalizeSettlementInput, summarizeRiderCash } from './rider-cash-shared.js';
+import { baseDishCode, snapshotItemCosts } from '../reports/costing.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -111,6 +115,8 @@ function mapDish(row) {
     active: Boolean(row.active),
     note: row.note || undefined,
     advance_only: Boolean(row.advance_only) || undefined,
+    cost_paise: row.cost_paise != null ? Number(row.cost_paise) : null,
+    stock_qty: row.stock_qty != null ? Number(row.stock_qty) : null,
   };
   if (seed) {
     if (seed.unit) dish.unit = seed.unit;
@@ -151,6 +157,44 @@ function mapAmma(row) {
     notes: row.notes || null,
     created_at: iso(row.created_at),
     updated_at: iso(row.updated_at),
+  };
+}
+
+function mapPayment(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    order_ref: row.order_ref,
+    phone: row.phone || null,
+    amount_paise: Number(row.amount_paise) || 0,
+    method: row.method,
+    source: row.source,
+    reference: row.reference || null,
+    razorpay_order_id: row.razorpay_order_id || null,
+    status: row.status,
+    recorded_by: row.recorded_by || null,
+    notes: row.notes || null,
+    created_at: iso(row.created_at),
+  };
+}
+
+function mapRefund(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    order_ref: row.order_ref,
+    phone: row.phone || null,
+    amount_paise: Number(row.amount_paise) || 0,
+    method: row.method,
+    status: row.status,
+    reference: row.reference || null,
+    reason: row.reason || null,
+    source_key: row.source_key || null,
+    notes: row.notes || null,
+    recorded_by: row.recorded_by || null,
+    completed_by: row.completed_by || null,
+    created_at: iso(row.created_at),
+    completed_at: iso(row.completed_at),
   };
 }
 
@@ -432,6 +476,14 @@ export async function createPgStore(databaseUrl) {
     }
   }
 
+  /** Additive: payments + refunds tables (same DDL as sql/schema.pg.sql). */
+  async function ensurePaymentsLedger() {
+    for (const stmt of PAYMENTS_LEDGER_DDL.split(';')) {
+      const sql = stmt.replace(/^\s*--.*$/gm, '').trim();
+      if (sql) await q(sql);
+    }
+  }
+
   async function ensurePriceBoard() {
     await q(`
       CREATE TABLE IF NOT EXISTS price_board (
@@ -522,6 +574,7 @@ export async function createPgStore(databaseUrl) {
       await ensureAmmas();
       await ensureMenu();
       await ensurePriceBoard();
+      await ensurePaymentsLedger();
       try {
         await this.getOpsSettings();
       } catch {
@@ -624,7 +677,8 @@ export async function createPgStore(databaseUrl) {
       await pool.end();
     },
     async listDishes(meal, category) {
-      const clauses = ['active = TRUE'];
+      // Sold-out limited stock hides the item exactly like the on/off toggle (NULL stock = unlimited).
+      const clauses = ['active = TRUE', '(stock_qty IS NULL OR stock_qty > 0)'];
       const params = [];
       if (meal) {
         params.push(meal);
@@ -1032,7 +1086,17 @@ export async function createPgStore(databaseUrl) {
       );
     },
     async createOrder(order) {
-      const items = Array.isArray(order.items) ? order.items : [];
+      let items = Array.isArray(order.items) ? order.items : [];
+      // Item 2.4: snapshot purchase cost per line so later cost edits don't rewrite past margins.
+      try {
+        const codes = [...new Set(items.map(baseDishCode).filter(Boolean))];
+        if (codes.length) {
+          const cr = await q('SELECT code, cost_paise FROM dishes WHERE code = ANY($1::text[]) AND cost_paise IS NOT NULL', [codes]);
+          items = snapshotItemCosts(items, new Map(cr.rows.map((r) => [r.code, Number(r.cost_paise)])));
+        }
+      } catch (err) {
+        console.warn('[pg] cost snapshot skipped', err.message || err);
+      }
       const meta =
         order.meta && typeof order.meta === 'object'
           ? order.meta
@@ -1637,6 +1701,336 @@ export async function createPgStore(databaseUrl) {
       }
     },
 
+    // ---------- Payments ledger & refunds (manual UPI / cash / wallet) ----------
+    async recordPayment(input = {}) {
+      const p = normalizePaymentInput(input);
+      const res = await q(
+        `INSERT INTO payments (order_ref, phone, amount_paise, method, source, reference, razorpay_order_id, status, recorded_by, notes)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         ON CONFLICT DO NOTHING
+         RETURNING *`,
+        [p.order_ref, p.phone, p.amount_paise, p.method, p.source, p.reference, p.razorpay_order_id, p.status, p.recorded_by, p.notes],
+      );
+      if (res.rows[0]) return { payment: mapPayment(res.rows[0]), duplicate: false };
+      const ex = await q(
+        `SELECT * FROM payments
+         WHERE order_ref = $1
+           AND (($2::text IS NOT NULL AND reference = $2::text)
+             OR ($3::text IS NOT NULL AND method = 'razorpay' AND razorpay_order_id = $3::text))
+         ORDER BY id LIMIT 1`,
+        [p.order_ref, p.reference, p.method === 'razorpay' ? p.razorpay_order_id : null],
+      );
+      return { payment: mapPayment(ex.rows[0]), duplicate: true };
+    },
+    async listPayments({ order_ref = null, method = null, limit = 100 } = {}) {
+      const res = await q(
+        `SELECT * FROM payments
+         WHERE ($1::text IS NULL OR order_ref = $1::text) AND ($2::text IS NULL OR method = $2::text)
+         ORDER BY created_at DESC, id DESC LIMIT $3`,
+        [order_ref ? normalizeRef(order_ref) : null, method || null, clampLimit(limit)],
+      );
+      return res.rows.map(mapPayment);
+    },
+    async listPaymentsForOrder(orderRef) {
+      const res = await q(`SELECT * FROM payments WHERE order_ref = $1 ORDER BY id`, [normalizeRef(orderRef)]);
+      return res.rows.map(mapPayment);
+    },
+    async createRefund(input = {}) {
+      const r = normalizeRefundInput(input);
+      const res = await q(
+        `INSERT INTO refunds (order_ref, phone, amount_paise, method, status, reason, source_key, recorded_by, notes)
+         VALUES ($1, $2, $3, 'pending', 'pending', $4, $5, $6, $7)
+         ON CONFLICT DO NOTHING
+         RETURNING *`,
+        [r.order_ref, r.phone, r.amount_paise, r.reason, r.source_key, r.recorded_by, r.notes],
+      );
+      if (res.rows[0]) return { refund: mapRefund(res.rows[0]), duplicate: false };
+      const ex = await q(`SELECT * FROM refunds WHERE order_ref = $1 AND source_key = $2 ORDER BY id LIMIT 1`, [r.order_ref, r.source_key]);
+      return { refund: mapRefund(ex.rows[0]), duplicate: true };
+    },
+    async getRefund(id) {
+      const n = Math.round(Number(id));
+      if (!Number.isFinite(n) || n <= 0) return null;
+      const res = await q(`SELECT * FROM refunds WHERE id = $1`, [n]);
+      return mapRefund(res.rows[0]);
+    },
+    /** Atomic update; with expectStatus the row only changes if it still has that status (null otherwise). */
+    async updateRefund(id, patch = {}, { expectStatus = null } = {}) {
+      const n = Math.round(Number(id));
+      if (!Number.isFinite(n) || n <= 0) return null;
+      const p = normalizeRefundPatch(patch);
+      const cols = Object.keys(p);
+      if (!cols.length) return this.getRefund(n);
+      const sets = cols.map((c, i) => c + ' = $' + (i + 3) + (c === 'completed_at' ? '::timestamptz' : ''));
+      const res = await q(
+        'UPDATE refunds SET ' + sets.join(', ') + ' WHERE id = $1 AND ($2::text IS NULL OR status = $2::text) RETURNING *',
+        [n, expectStatus, ...cols.map((c) => p[c])],
+      );
+      return mapRefund(res.rows[0]);
+    },
+    async listRefunds({ status = null, order_ref = null, limit = 200 } = {}) {
+      const res = await q(
+        `SELECT * FROM refunds
+         WHERE ($1::text IS NULL OR status = $1::text) AND ($2::text IS NULL OR order_ref = $2::text)
+         ORDER BY created_at DESC, id DESC LIMIT $3`,
+        [status || null, order_ref ? normalizeRef(order_ref) : null, clampLimit(limit, 200)],
+      );
+      return res.rows.map(mapRefund);
+    },
+    async listRefundsForOrder(orderRef) {
+      const res = await q(`SELECT * FROM refunds WHERE order_ref = $1 ORDER BY id`, [normalizeRef(orderRef)]);
+      return res.rows.map(mapRefund);
+    },
+
+    /**
+     * Dashboard money summary via SQL aggregates (Item 2.2). from/to are inclusive IST dates (YYYY-MM-DD) or null.
+     * Order-based figures bucket by order created_at (IST day); refunds by refund created_at (IST day).
+     * Money rules are documented in finance-shared.js (moneyForOrder) and mirrored here exactly.
+     */
+    async getFinancialSummary({ from = null, to = null } = {}) {
+      const f = from && isIsoDate(String(from)) ? String(from) : null;
+      const t = to && isIsoDate(String(to)) ? String(to) : null;
+      const num = (k) =>
+        "(CASE WHEN o.meta->>'" + k + "' ~ '^-?[0-9]+(\\.[0-9]+)?$' THEN (o.meta->>'" + k + "')::numeric END)";
+      const txt = (k) => "COALESCE(o.meta->>'" + k + "', '')";
+      const day = (col) => "(" + col + " AT TIME ZONE 'Asia/Kolkata')::date";
+      const sql = [
+        'WITH pa AS (',
+        '  SELECT order_ref,',
+        "    COALESCE(SUM(amount_paise) FILTER (WHERE method <> 'wallet'), 0) AS ledger,",
+        "    COALESCE(SUM(amount_paise) FILTER (WHERE method <> 'wallet' AND source IN ('razorpay_verify','razorpay_webhook')), 0) AS online,",
+        "    COALESCE(SUM(amount_paise) FILTER (WHERE method <> 'wallet' AND source = 'rider_cash'), 0) AS rider,",
+        "    COALESCE(SUM(amount_paise) FILTER (WHERE method <> 'wallet' AND source = 'admin_mark_paid'), 0) AS admin_amt",
+        '  FROM payments GROUP BY order_ref',
+        '), base AS (',
+        '  SELECT o.status, o.total_paise::numeric AS total, GREATEST(0, COALESCE(o.delivery_fee_paise, 0))::numeric AS fee,',
+        '    o.paid_at IS NOT NULL AS has_paid_at,',
+        '    COALESCE(' + num('cod_due_paise') + ', 0) AS cod_due,',
+        '    COALESCE(' + num('cod_original_due_paise') + ', 0) AS cod_orig,',
+        '    COALESCE(' + num('prepaid_paise') + ', 0) AS prepaid_f,',
+        '    COALESCE(' + num('cod_collected_paise') + ', 0) AS cod_coll_f,',
+        '    COALESCE(' + num('paid_amount_paise') + ', 0) AS paid_amt_f,',
+        '    COALESCE(' + num('wallet_paise') + ', 0) AS wallet_f,',
+        "    " + txt('paid_via') + " AS paid_via,",
+        "    (" + txt('payment_method') + " = 'cod') AS pm_cod,",
+        "    (" + txt('cod_collected_via') + " <> '') AS has_via,",
+        "    (" + txt('cash_confirmed_at') + " <> '') AS cash_ok,",
+        "    (" + txt('razorpay_payment_id') + " <> '') AS has_rzp,",
+        '    COALESCE(pa.ledger, 0) AS ledger, COALESCE(pa.online, 0) AS online,',
+        '    COALESCE(pa.rider, 0) AS rider, COALESCE(pa.admin_amt, 0) AS admin_amt',
+        '  FROM orders o LEFT JOIN pa ON pa.order_ref = o.order_ref',
+        '  WHERE ($1::date IS NULL OR ' + day('o.created_at') + ' >= $1::date)',
+        '    AND ($2::date IS NULL OR ' + day('o.created_at') + ' <= $2::date)',
+        '), flags AS (',
+        '  SELECT base.*,',
+        "    (pm_cod OR paid_via = 'cod_pending' OR cod_due > 0 OR cod_orig > 0 OR has_via OR cod_coll_f > 0) AS cod_ish,",
+        "    (paid_via = 'razorpay' AND (has_rzp OR has_paid_at)) AS online_legacy,",
+        "    (status IN ('paid','preparing','out_for_delivery','delivered')) AS confirmed",
+        '  FROM base',
+        '), money AS (',
+        '  SELECT flags.*,',
+        '    GREATEST(0, CASE',
+        '      WHEN ledger > 0 THEN online + (ledger - online - rider - admin_amt) + (CASE WHEN cod_ish THEN 0 ELSE admin_amt END)',
+        '      WHEN online_legacy THEN (CASE WHEN paid_amt_f > 0 THEN paid_amt_f ELSE total END)',
+        "      WHEN cod_ish THEN (CASE WHEN status = 'pending_payment' THEN 0 WHEN cod_due <= 0 AND cash_ok AND cod_coll_f > 0 THEN 0 ELSE prepaid_f END)",
+        "      WHEN has_paid_at AND paid_via IN ('admin','whatsapp_paid') THEN (CASE WHEN paid_amt_f > 0 THEN paid_amt_f ELSE total END)",
+        '      ELSE 0 END) AS prepaid,',
+        '    GREATEST(0, CASE',
+        '      WHEN ledger > 0 THEN rider + (CASE WHEN cod_ish THEN admin_amt ELSE 0 END)',
+        '      WHEN online_legacy THEN 0',
+        '      WHEN cod_ish AND cash_ok THEN cod_coll_f',
+        '      ELSE 0 END) AS cod_collected,',
+        "    (CASE WHEN cod_due > 0 AND NOT cash_ok AND status <> 'cancelled' THEN cod_due ELSE 0 END) AS cod_pending",
+        '  FROM flags',
+        '), o_agg AS (',
+        '  SELECT COUNT(*) AS orders_total,',
+        "    COUNT(*) FILTER (WHERE status = 'delivered') AS orders_delivered,",
+        "    COUNT(*) FILTER (WHERE status = 'cancelled') AS orders_cancelled,",
+        "    COUNT(*) FILTER (WHERE status = 'pending_payment') AS orders_pending_payment,",
+        "    COUNT(*) FILTER (WHERE status IN ('paid','preparing','out_for_delivery')) AS orders_active,",
+        '    COALESCE(SUM(prepaid), 0) AS prepaid, COALESCE(SUM(cod_collected), 0) AS cod_collected,',
+        '    COALESCE(SUM(cod_pending), 0) AS cod_pending, COUNT(*) FILTER (WHERE cod_pending > 0) AS cod_pending_orders,',
+        '    COALESCE(SUM(total) FILTER (WHERE confirmed), 0) AS billed,',
+        '    COALESCE(SUM(LEAST(fee, total)) FILTER (WHERE confirmed), 0) AS fees,',
+        '    COALESCE(SUM(GREATEST(0, wallet_f)) FILTER (WHERE confirmed), 0) AS wallet_applied',
+        '  FROM money',
+        '), r_agg AS (',
+        '  SELECT',
+        "    COUNT(*) FILTER (WHERE status = 'pending') AS pending_count,",
+        "    COALESCE(SUM(amount_paise) FILTER (WHERE status = 'pending'), 0) AS pending_paise,",
+        "    COUNT(*) FILTER (WHERE status = 'completed') AS completed_count,",
+        "    COALESCE(SUM(amount_paise) FILTER (WHERE status = 'completed'), 0) AS completed_paise,",
+        "    COALESCE(SUM(amount_paise) FILTER (WHERE status = 'completed' AND method = 'wallet'), 0) AS completed_wallet,",
+        "    COALESCE(SUM(amount_paise) FILTER (WHERE status = 'completed' AND method <> 'wallet'), 0) AS completed_manual",
+        '  FROM refunds',
+        '  WHERE ($1::date IS NULL OR ' + day('created_at') + ' >= $1::date)',
+        '    AND ($2::date IS NULL OR ' + day('created_at') + ' <= $2::date)',
+        ')',
+        'SELECT o_agg.*, r_agg.* FROM o_agg, r_agg',
+      ].join('\n');
+      const row = (await q(sql, [f, t])).rows[0] || {};
+      const i = (v) => Math.round(Number(v) || 0);
+      const out = emptyFinance();
+      out.orders_total = i(row.orders_total);
+      out.orders_delivered = i(row.orders_delivered);
+      out.orders_cancelled = i(row.orders_cancelled);
+      out.orders_pending_payment = i(row.orders_pending_payment);
+      out.orders_active = i(row.orders_active);
+      out.prepaid_settled_paise = i(row.prepaid);
+      out.cod_collected_paise = i(row.cod_collected);
+      out.cod_pending_paise = i(row.cod_pending);
+      out.cod_pending_orders = i(row.cod_pending_orders);
+      out.total_collected_paise = out.prepaid_settled_paise + out.cod_collected_paise;
+      out.billed_total_paise = i(row.billed);
+      out.delivery_fees_paise = i(row.fees);
+      out.produce_subtotal_paise = out.billed_total_paise - out.delivery_fees_paise;
+      out.wallet_applied_paise = i(row.wallet_applied);
+      out.refunds_pending_count = i(row.pending_count);
+      out.refunds_pending_paise = i(row.pending_paise);
+      out.refunds_completed_count = i(row.completed_count);
+      out.refunds_completed_paise = i(row.completed_paise);
+      out.refunds_completed_wallet_paise = i(row.completed_wallet);
+      out.refunds_completed_manual_paise = i(row.completed_manual);
+      out.net_collected_paise = out.total_collected_paise - out.refunds_completed_paise;
+      return out;
+    },
+    // ---------- Rider cash handover sheet (Item 2.3) ----------
+    // ---------- Reports helpers (Item 2.4): date-range listings, no 300-row caps ----------
+    async listOrdersInRange({ from = null, to = null, limit = 20000 } = {}) {
+      const f = from && isIsoDate(String(from)) ? String(from) : null;
+      const t = to && isIsoDate(String(to)) ? String(to) : null;
+      const res = await q(
+        "SELECT * FROM orders WHERE ($1::date IS NULL OR (created_at AT TIME ZONE 'Asia/Kolkata')::date >= $1::date) AND ($2::date IS NULL OR (created_at AT TIME ZONE 'Asia/Kolkata')::date <= $2::date) ORDER BY created_at, id LIMIT $3",
+        [f, t, Math.max(1, Math.min(50000, Number(limit) || 20000))],
+      );
+      return res.rows.map(mapOrder);
+    },
+    async listOrdersForPhone(phone, { limit = 1000 } = {}) {
+      const res = await q('SELECT * FROM orders WHERE phone = $1 ORDER BY id DESC LIMIT $2', [String(phone || ''), Math.max(1, Math.min(5000, Number(limit) || 1000))]);
+      return res.rows.map(mapOrder);
+    },
+    async listPaymentsInRange({ from = null, to = null } = {}) {
+      const f = from && isIsoDate(String(from)) ? String(from) : null;
+      const t = to && isIsoDate(String(to)) ? String(to) : null;
+      const res = await q(
+        "SELECT * FROM payments WHERE ($1::date IS NULL OR (created_at AT TIME ZONE 'Asia/Kolkata')::date >= $1::date) AND ($2::date IS NULL OR (created_at AT TIME ZONE 'Asia/Kolkata')::date <= $2::date) ORDER BY created_at, id",
+        [f, t],
+      );
+      return res.rows.map(mapPayment);
+    },
+    /** Refunds created OR completed inside the range. */
+    async listRefundsInRange({ from = null, to = null } = {}) {
+      const f = from && isIsoDate(String(from)) ? String(from) : null;
+      const t = to && isIsoDate(String(to)) ? String(to) : null;
+      const inR = (col) => "(" + col + " IS NOT NULL AND ($1::date IS NULL OR (" + col + " AT TIME ZONE 'Asia/Kolkata')::date >= $1::date) AND ($2::date IS NULL OR (" + col + " AT TIME ZONE 'Asia/Kolkata')::date <= $2::date))";
+      const res = await q('SELECT * FROM refunds WHERE ' + inR('created_at') + ' OR ' + inR('completed_at') + ' ORDER BY created_at, id', [f, t]);
+      return res.rows.map(mapRefund);
+    },
+    async listRiderSettlementsInRange({ from = null, to = null } = {}) {
+      const f = from && isIsoDate(String(from)) ? String(from) : null;
+      const t = to && isIsoDate(String(to)) ? String(to) : null;
+      const res = await q('SELECT * FROM rider_settlements WHERE ($1::date IS NULL OR service_date >= $1::date) AND ($2::date IS NULL OR service_date <= $2::date) ORDER BY service_date, id', [f, t]);
+      return res.rows.map(mapSettlement);
+    },
+    async listPaymentsForOrders(refs = []) {
+      const list = [...new Set((refs || []).map(normalizeRef).filter(Boolean))];
+      if (!list.length) return [];
+      const res = await q('SELECT * FROM payments WHERE order_ref = ANY($1::text[]) ORDER BY created_at, id', [list]);
+      return res.rows.map(mapPayment);
+    },
+    async listRefundsForOrders(refs = []) {
+      const list = [...new Set((refs || []).map(normalizeRef).filter(Boolean))];
+      if (!list.length) return [];
+      const res = await q('SELECT * FROM refunds WHERE order_ref = ANY($1::text[]) ORDER BY created_at, id', [list]);
+      return res.rows.map(mapRefund);
+    },
+    /** Item 2.4: purchase cost per selling unit (per kg for kg items). null clears it. */
+    async setDishStockQty(code, qty) {
+      const res = await q('UPDATE dishes SET stock_qty = $2::numeric WHERE code = $1 RETURNING *', [String(code || '').toUpperCase(), qty == null ? null : String(qty)]);
+      return mapDish(res.rows[0]);
+    },
+    /**
+     * Item 3.2: race-safe stock reservation. Each limited line is a conditional UPDATE (never below 0);
+     * if any line is short, lines already taken are put back and nothing is reserved. Unlimited (NULL) items are skipped.
+     */
+    async reserveDishStock(needs = []) {
+      const done = [];
+      for (const nd of needs) {
+        const code = String(nd.code || '').toUpperCase();
+        const qty = String(nd.qty);
+        const r = await q('UPDATE dishes SET stock_qty = stock_qty - $2::numeric WHERE code = $1 AND stock_qty IS NOT NULL AND stock_qty >= $2::numeric RETURNING stock_qty', [code, qty]);
+        if (r.rows[0]) {
+          done.push({ code, qty: Number(nd.qty) });
+          continue;
+        }
+        const cur = await q('SELECT code, name, stock_qty FROM dishes WHERE code = $1', [code]);
+        const row = cur.rows[0];
+        if (!row || row.stock_qty == null) continue;
+        for (const d of done) {
+          await q('UPDATE dishes SET stock_qty = stock_qty + $2::numeric WHERE code = $1 AND stock_qty IS NOT NULL', [d.code, String(d.qty)]);
+        }
+        return { ok: false, short: { code, name: row.name, remaining: Math.max(0, Number(row.stock_qty)), requested: Number(nd.qty) } };
+      }
+      return { ok: true, reserved: done };
+    },
+    async restockDishes(list = []) {
+      for (const d of list || []) {
+        const qty = Number(d && d.qty);
+        if (!d || !d.code || !Number.isFinite(qty) || qty <= 0) continue;
+        await q('UPDATE dishes SET stock_qty = stock_qty + $2::numeric WHERE code = $1 AND stock_qty IS NOT NULL', [String(d.code).toUpperCase(), String(qty)]);
+      }
+    },
+    /** Claims the order's reserved stock for restoring exactly once (returns the list, or null if nothing to restore). */
+    async claimStockRelease(orderRef) {
+      const res = await q(
+        "UPDATE orders SET meta = COALESCE(meta, '{}'::jsonb) || jsonb_build_object('stock_restored_at', $2::text), updated_at = NOW() " +
+          "WHERE UPPER(order_ref) = $1 AND jsonb_typeof(meta->'stock_reserved') = 'array' AND (meta->>'stock_restored_at') IS NULL " +
+          "RETURNING meta->'stock_reserved' AS reserved",
+        [normalizeRef(orderRef), new Date().toISOString()],
+      );
+      const r = res.rows[0] && res.rows[0].reserved;
+      return Array.isArray(r) ? r : null;
+    },
+    async setDishCost(code, costPaise) {
+      const res = await q('UPDATE dishes SET cost_paise = $2 WHERE code = $1 RETURNING *', [String(code || '').toUpperCase(), costPaise == null ? null : Math.round(Number(costPaise))]);
+      return mapDish(res.rows[0]);
+    },
+    async getRiderCashSummary({ date = null } = {}) {
+      const day = date && isIsoDate(String(date)) ? String(date) : istDateOf(new Date());
+      const ores = await q(
+        "SELECT * FROM orders WHERE COALESCE(meta->>'rider_id', '') <> '' AND COALESCE(service_date, (created_at AT TIME ZONE 'Asia/Kolkata')::date) = $1::date ORDER BY id",
+        [day],
+      );
+      const sres = await q('SELECT * FROM rider_settlements WHERE service_date = $1::date ORDER BY id DESC', [day]);
+      const riders = await this.listRiders({ activeOnly: false });
+      const settlements = sres.rows.map(mapSettlement);
+      return { ...summarizeRiderCash(day, ores.rows.map(mapOrder), settlements, riders), settlements };
+    },
+    async recordRiderSettlement(input = {}) {
+      const s = normalizeSettlementInput(input);
+      const sheet = await this.getRiderCashSummary({ date: s.service_date });
+      const row = sheet.summary.find((r) => r.rider_id === s.rider_id);
+      const rider = row ? null : await this.findRiderById(s.rider_id);
+      const name = s.rider_name || row?.rider_name || rider?.name || null;
+      const phone = s.rider_phone || row?.rider_phone || rider?.phone || null;
+      const expected = row?.expected_paise || 0;
+      const confirmed = row?.confirmed_paise || 0;
+      const diff = (row?.handed_over_paise || 0) + s.handed_over_paise - confirmed;
+      const refs = row ? row.orders.map((o) => o.order_ref) : [];
+      const res = await q(
+        'INSERT INTO rider_settlements (rider_id, rider_name, rider_phone, service_date, expected_paise, confirmed_paise, handed_over_paise, diff_paise, order_refs, notes, settled_by) VALUES ($1,$2,$3,$4::date,$5,$6,$7,$8,$9::jsonb,$10,$11) RETURNING *',
+        [s.rider_id, name, phone, s.service_date, expected, confirmed, s.handed_over_paise, diff, JSON.stringify(refs), s.notes, s.settled_by],
+      );
+      return mapSettlement(res.rows[0]);
+    },
+    async listRiderSettlements({ date = null, rider_id = null, limit = 50 } = {}) {
+      const d = date && isIsoDate(String(date)) ? String(date) : null;
+      const res = await q(
+        'SELECT * FROM rider_settlements WHERE ($1::date IS NULL OR service_date = $1::date) AND ($2::text IS NULL OR rider_id = $2) ORDER BY id DESC LIMIT $3',
+        [d, rider_id ? String(rider_id) : null, clampLimit(limit, 50, 500)],
+      );
+      return res.rows.map(mapSettlement);
+    },
     async listPriceBoard(observedOn) {
       const day = String(observedOn || nowIst().isoDate).slice(0, 10);
       let res = await q(
@@ -2084,6 +2478,91 @@ function mapWaMessage(row) {
     created_at: iso(row.created_at),
   };
 }
+
+function mapSettlement(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    rider_id: row.rider_id,
+    rider_name: row.rider_name || null,
+    rider_phone: row.rider_phone || null,
+    service_date: dateOnlyIso(row.service_date),
+    expected_paise: Number(row.expected_paise) || 0,
+    confirmed_paise: Number(row.confirmed_paise) || 0,
+    handed_over_paise: Number(row.handed_over_paise) || 0,
+    diff_paise: Number(row.diff_paise) || 0,
+    order_refs: Array.isArray(row.order_refs) ? row.order_refs : [],
+    notes: row.notes || null,
+    settled_by: row.settled_by || null,
+    created_at: iso(row.created_at),
+  };
+}
+
+const PAYMENTS_LEDGER_DDL = `
+-- Payments ledger (every captured / recorded payment) and refund tracking (manual UPI / cash / wallet)
+CREATE TABLE IF NOT EXISTS payments (
+  id SERIAL PRIMARY KEY,
+  order_ref TEXT NOT NULL,
+  phone TEXT,
+  amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
+  method TEXT NOT NULL CHECK (method IN ('razorpay', 'upi', 'cash', 'wallet')),
+  source TEXT NOT NULL CHECK (source IN ('razorpay_verify', 'razorpay_webhook', 'admin_mark_paid', 'rider_cash', 'wallet')),
+  reference TEXT,
+  razorpay_order_id TEXT,
+  status TEXT NOT NULL DEFAULT 'recorded' CHECK (status IN ('captured', 'recorded')),
+  recorded_by TEXT,
+  notes TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_payments_order_ref ON payments (order_ref);
+CREATE INDEX IF NOT EXISTS idx_payments_created_at ON payments (created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS uniq_payments_order_reference ON payments (order_ref, reference) WHERE reference IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uniq_payments_razorpay_order ON payments (order_ref, razorpay_order_id) WHERE method = 'razorpay' AND razorpay_order_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS refunds (
+  id SERIAL PRIMARY KEY,
+  order_ref TEXT NOT NULL,
+  phone TEXT,
+  amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
+  method TEXT NOT NULL DEFAULT 'pending' CHECK (method IN ('pending', 'upi', 'cash', 'wallet')),
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'completed', 'dismissed')),
+  reference TEXT,
+  reason TEXT,
+  source_key TEXT,
+  notes TEXT,
+  recorded_by TEXT,
+  completed_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  completed_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_refunds_order_ref ON refunds (order_ref);
+CREATE INDEX IF NOT EXISTS idx_refunds_status ON refunds (status);
+CREATE UNIQUE INDEX IF NOT EXISTS uniq_refunds_order_source ON refunds (order_ref, source_key) WHERE source_key IS NOT NULL;
+
+-- Rider cash handover sheet (Item 2.3): what each rider handed over to the office for a delivery day
+CREATE TABLE IF NOT EXISTS rider_settlements (
+  id SERIAL PRIMARY KEY,
+  rider_id TEXT NOT NULL,
+  rider_name TEXT,
+  rider_phone TEXT,
+  service_date DATE NOT NULL,
+  expected_paise INTEGER NOT NULL DEFAULT 0,
+  confirmed_paise INTEGER NOT NULL DEFAULT 0,
+  handed_over_paise INTEGER NOT NULL DEFAULT 0 CHECK (handed_over_paise >= 0),
+  diff_paise INTEGER NOT NULL DEFAULT 0,
+  order_refs JSONB NOT NULL DEFAULT '[]'::jsonb,
+  notes TEXT,
+  settled_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_rider_settlements_date ON rider_settlements (service_date);
+CREATE INDEX IF NOT EXISTS idx_rider_settlements_rider ON rider_settlements (rider_id);
+
+-- Item 2.4: purchase cost per selling unit (per kg for kg items), NULL = not costed
+ALTER TABLE dishes ADD COLUMN IF NOT EXISTS cost_paise INTEGER;
+-- Item 3.2: optional stock in the selling unit (kg for kg items, pcs / bunch / pack otherwise), NULL = unlimited
+ALTER TABLE dishes ADD COLUMN IF NOT EXISTS stock_qty NUMERIC(12,3);
+`;
 
 export function schemaFilePath() {
   const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..');

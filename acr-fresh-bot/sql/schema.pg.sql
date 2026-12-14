@@ -264,3 +264,67 @@ ALTER TABLE marketing_recipients ADD COLUMN IF NOT EXISTS read_at TIMESTAMPTZ;
 ALTER TABLE marketing_recipients ADD COLUMN IF NOT EXISTS failed_at TIMESTAMPTZ;
 ALTER TABLE marketing_recipients ADD COLUMN IF NOT EXISTS error_code TEXT;
 ALTER TABLE marketing_recipients ADD COLUMN IF NOT EXISTS error_message TEXT;
+
+-- Payments ledger (every captured / recorded payment) and refund tracking (manual UPI / cash / wallet)
+CREATE TABLE IF NOT EXISTS payments (
+  id SERIAL PRIMARY KEY,
+  order_ref TEXT NOT NULL,
+  phone TEXT,
+  amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
+  method TEXT NOT NULL CHECK (method IN ('razorpay', 'upi', 'cash', 'wallet')),
+  source TEXT NOT NULL CHECK (source IN ('razorpay_verify', 'razorpay_webhook', 'admin_mark_paid', 'rider_cash', 'wallet')),
+  reference TEXT,
+  razorpay_order_id TEXT,
+  status TEXT NOT NULL DEFAULT 'recorded' CHECK (status IN ('captured', 'recorded')),
+  recorded_by TEXT,
+  notes TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_payments_order_ref ON payments (order_ref);
+CREATE INDEX IF NOT EXISTS idx_payments_created_at ON payments (created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS uniq_payments_order_reference ON payments (order_ref, reference) WHERE reference IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uniq_payments_razorpay_order ON payments (order_ref, razorpay_order_id) WHERE method = 'razorpay' AND razorpay_order_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS refunds (
+  id SERIAL PRIMARY KEY,
+  order_ref TEXT NOT NULL,
+  phone TEXT,
+  amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
+  method TEXT NOT NULL DEFAULT 'pending' CHECK (method IN ('pending', 'upi', 'cash', 'wallet')),
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'completed', 'dismissed')),
+  reference TEXT,
+  reason TEXT,
+  source_key TEXT,
+  notes TEXT,
+  recorded_by TEXT,
+  completed_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  completed_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_refunds_order_ref ON refunds (order_ref);
+CREATE INDEX IF NOT EXISTS idx_refunds_status ON refunds (status);
+CREATE UNIQUE INDEX IF NOT EXISTS uniq_refunds_order_source ON refunds (order_ref, source_key) WHERE source_key IS NOT NULL;
+
+-- Rider cash handover sheet (Item 2.3): what each rider handed over to the office for a delivery day
+CREATE TABLE IF NOT EXISTS rider_settlements (
+  id SERIAL PRIMARY KEY,
+  rider_id TEXT NOT NULL,
+  rider_name TEXT,
+  rider_phone TEXT,
+  service_date DATE NOT NULL,
+  expected_paise INTEGER NOT NULL DEFAULT 0,
+  confirmed_paise INTEGER NOT NULL DEFAULT 0,
+  handed_over_paise INTEGER NOT NULL DEFAULT 0 CHECK (handed_over_paise >= 0),
+  diff_paise INTEGER NOT NULL DEFAULT 0,
+  order_refs JSONB NOT NULL DEFAULT '[]'::jsonb,
+  notes TEXT,
+  settled_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_rider_settlements_date ON rider_settlements (service_date);
+CREATE INDEX IF NOT EXISTS idx_rider_settlements_rider ON rider_settlements (rider_id);
+
+-- Item 2.4: purchase cost per selling unit (per kg for kg items), NULL = not costed
+ALTER TABLE dishes ADD COLUMN IF NOT EXISTS cost_paise INTEGER;
+-- Item 3.2: optional stock in the selling unit (kg for kg items, pcs / bunch / pack otherwise), NULL = unlimited
+ALTER TABLE dishes ADD COLUMN IF NOT EXISTS stock_qty NUMERIC(12,3);

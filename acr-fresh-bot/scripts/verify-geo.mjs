@@ -39,6 +39,27 @@ ok(self.km < 0.05 && self.zone === "z1" && self.withinService, "self pin → z1 
 const farPin = deliveryZoneFromPin(16.2428, 80.644);
 ok(!farPin.withinService && farPin.km > 15, `old non-Guntur pin out of service (~${farPin.km.toFixed(1)} km)`);
 
+// Item 3.1: Guntur ETAs + optional locality list stay consistent with the bands.
+const zonesMod = await import("../src/delivery-zones.js");
+const { etaMinutesForZone, DEFAULT_ETA } = await import("../src/delivery-track.js");
+const { defaultDeliverySettings } = await import("../src/delivery-settings.js");
+for (const [id, eta] of [["z1", 30], ["z2", 45], ["z3", 60]]) {
+  ok(zonesMod.DEFAULT_ETA_MINUTES[id] === eta, `default ETA ${id} = ${eta} min`);
+  ok(DEFAULT_ETA[id] === eta && etaMinutesForZone(id, {}) === eta, `track ETA ${id} = ${eta} min`);
+  ok(defaultDeliverySettings()["eta_minutes_" + id] === eta, `delivery_settings default ETA ${id} = ${eta} min`);
+}
+const locs = zonesMod.GUNTUR_LOCALITIES;
+ok(locs.length >= 20 && locs.length <= 30, `Guntur locality list has ${locs.length} entries`);
+ok(new Set(locs.map((l) => l.name.toLowerCase())).size === locs.length, "locality names are unique");
+const zoneIdList = DELIVERY_ZONES.map((z) => z.id);
+for (const l of locs) {
+  ok(zoneIdList.includes(l.zone), `locality ${l.name} → known zone ${l.zone}`);
+  ok(zonesMod.zoneFromDistanceKm(l.approx_km) === l.zone, `locality ${l.name}: ${l.approx_km} km is band ${l.zone}`);
+  ok(zonesMod.localityByName(l.name.toUpperCase())?.name === l.name, `locality ${l.name} matches case-insensitively`);
+}
+ok(zonesMod.detectGunturLocality("Flat 4, Inner Ring Road")?.name === "Inner Ring Road", "longest locality wins (Inner Ring Road over Ring Road)");
+ok(zonesMod.detectGunturLocality("D.No 1, Mark Street") === null, "unlisted address detects nothing");
+
 // swapped hub would throw
 let threw = false;
 try {

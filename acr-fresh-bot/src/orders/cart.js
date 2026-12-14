@@ -38,6 +38,7 @@ export function getOrderLines(order) {
         amma_id: i.amma_id || null,
         ...(i.pack_kg != null ? { pack_kg: i.pack_kg } : {}),
         ...(i.base_code ? { base_code: i.base_code } : {}),
+        ...(i.cost_paise != null ? { cost_paise: i.cost_paise } : {}),
       }),
     );
   }

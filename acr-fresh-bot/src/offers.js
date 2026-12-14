@@ -8,6 +8,7 @@
 
 import { DELIVERY_ZONES } from './delivery-zones.js';
 import { formatPaise } from './orders/cart.js';
+import { qualifiesForFreeDelivery } from './delivery-settings.js';
 import {
   baseDeliveryFeePaise,
   DELIVERY_MODES,
@@ -256,13 +257,16 @@ export function applyOffers({
   }
 
   discount_paise = Math.min(discount_paise, food);
+  // Item 4.5: free delivery when the item subtotal after discounts reaches the admin threshold (all km bands / flat).
+  const threshold_free = qualifiesForFreeDelivery(food - discount_paise, deliverySettings);
+  if (threshold_free) free_delivery = true;
   const delivery_fee_paise = free_delivery ? 0 : baseFee;
   const total_paise = Math.max(0, food - discount_paise + delivery_fee_paise);
   const zone = DELIVERY_ZONES.find((z) => z.id === zoneId);
 
   let delivery_label;
   if (free_delivery) {
-    delivery_label = 'Free delivery (offer)';
+    delivery_label = threshold_free ? 'Free delivery' : 'Free delivery (offer)';
   } else if (effective.mode === DELIVERY_MODES.flat) {
     delivery_label = 'Flat rate';
   } else {
@@ -287,6 +291,29 @@ export function applyOffers({
  * ACR Credit (wallet) as the last discount line. Amount comes from referrals.walletUseFor
  * (already capped); run after pickup / fee overrides so total stays consistent.
  */
+/**
+ * Item 4.5: re-check the free-delivery threshold on the FINAL item subtotal (after discounts and wallet).
+ * Once free, stays free (never re-adds a fee). Call after every discount step, before the order is saved.
+ */
+export function applyFreeDeliveryThreshold(pricing, deliverySettings) {
+  if (!pricing) return pricing;
+  const net = Math.max(0, (Number(pricing.food_paise) || 0) - (Number(pricing.discount_paise) || 0));
+  if (pricing.free_delivery && pricing.delivery_fee_paise === 0) {
+    // already free (offer or threshold) — keep it
+    return qualifiesForFreeDelivery(net, deliverySettings) ? { ...pricing, free_delivery_threshold: true } : pricing;
+  }
+  if (!qualifiesForFreeDelivery(net, deliverySettings)) return pricing;
+  const fee = Number(pricing.delivery_fee_paise) || 0;
+  return {
+    ...pricing,
+    delivery_fee_paise: 0,
+    total_paise: Math.max(0, (Number(pricing.total_paise) || 0) - fee),
+    free_delivery: true,
+    free_delivery_threshold: true,
+    delivery_label: 'Free delivery',
+  };
+}
+
 export function applyWalletCredit(pricing, walletPaise) {
   const food = Math.max(0, Number(pricing.food_paise) || 0);
   const discount = Math.max(0, Number(pricing.discount_paise) || 0);

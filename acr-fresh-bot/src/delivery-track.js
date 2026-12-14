@@ -3,13 +3,10 @@
  */
 
 import { config } from './config.js';
+import { DEFAULT_ETA_MINUTES } from './delivery-zones.js';
 
-const DEFAULT_ETA = {
-  z1: 25,
-  z2: 40,
-  z3: 55,
-  flat: 35,
-};
+// Guntur defaults live in delivery-zones.js (30 / 45 / 60 min); admin can override per band.
+const DEFAULT_ETA = { ...DEFAULT_ETA_MINUTES };
 
 export function formatTrackPhone(raw) {
   const digits = String(raw || '').replace(/\D/g, '');

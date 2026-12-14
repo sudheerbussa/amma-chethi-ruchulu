@@ -1,4 +1,6 @@
 import { locationReviewMeta } from '../location-review.js';
+import { localityMeta, resolveLocality } from '../delivery-zones.js';
+import { releaseReservation, reserveOrderStock, stockMeta } from './stock.js';
 /**
  * Admin / offline Fresh order create — same shape as WhatsApp finalizeOrder.
  */
@@ -11,7 +13,7 @@ import {
   packLineCode,
   packPricePaise,
 } from '../menu.js';
-import { applyOffers, applyWalletCredit } from '../offers.js';
+import { applyOffers, applyWalletCredit, applyFreeDeliveryThreshold } from '../offers.js';
 import { captureReferral, referralWelcomeFor, walletUseFor } from '../referrals.js';
 import { applyOrderStatus } from './status.js';
 import {
@@ -129,6 +131,14 @@ async function buildFreshLine(db, row) {
   return { line: cartLineFromDish(dish, qty) };
 }
 
+function localityFields(body, address) {
+  const loc = resolveLocality(body.locality, address);
+  const fields = localityMeta(loc);
+  // The storefront resolves first; keep its "detected" label instead of re-labelling it as picked.
+  if (loc?.known && body.locality_source === 'detected') fields.locality_source = 'detected';
+  return fields;
+}
+
 export async function createManualOrder(body = {}) {
   const db = getDb();
   const phone = normalizePhone(body.phone);
@@ -222,6 +232,8 @@ export async function createManualOrder(body = {}) {
   if (body.use_wallet === true) {
     pricing = applyWalletCredit(pricing, await walletUseFor(phone, pricing));
   }
+  // Item 4.5: server decides free delivery from the final item subtotal; a client-sent fee cannot override it.
+  pricing = applyFreeDeliveryThreshold(pricing, deliverySettings);
 
   const fee = pricing.delivery_fee_paise;
   const total = pricing.total_paise;
@@ -242,6 +254,10 @@ export async function createManualOrder(body = {}) {
     ...(i.pack_kg != null ? { pack_kg: i.pack_kg } : {}),
     ...(i.base_code ? { base_code: i.base_code } : {}),
   }));
+
+  // Item 3.2: limited stock only (blank stock = unlimited never blocks). Reserved before any side effects.
+  const stock = await reserveOrderStock(items);
+  if (!stock.ok) return { ok: false, code: 'out_of_stock', error: stock.message, stock_short: stock.short };
 
   const customerName = String(body.customer_name || '').trim() || null;
   if (customerName) {
@@ -279,6 +295,9 @@ export async function createManualOrder(body = {}) {
     delivery_settings_source: pricing.delivery_settings_source,
     delivery_slot: deliverySlot,
     ...locationReviewMeta(body.location_review),
+    // Optional Guntur locality (listed, typed or spotted in the address) — never required.
+    ...localityFields(body, address),
+    ...stockMeta(stock.reserved),
     created_via: viaWeb ? 'web_storefront' : 'admin_manual',
     offline: !viaWeb,
     ...(pricing.applied?.some((a) => a.id === 'referral_welcome')
@@ -289,6 +308,7 @@ export async function createManualOrder(body = {}) {
     ...(Number.isFinite(pinLng) ? { delivery_lng: pinLng } : {}),
   };
 
+  try {
   await db.createOrder({
     order_ref: orderRef,
     phone,
@@ -315,6 +335,10 @@ export async function createManualOrder(body = {}) {
     source: viaWeb ? 'web' : 'admin',
     meta,
   });
+  } catch (err) {
+    await releaseReservation(stock.reserved);
+    throw err;
+  }
 
   let order = await db.findOrderByRef(orderRef);
   const notifies = { customer: false, ops: false, riders: false, errors: [] };

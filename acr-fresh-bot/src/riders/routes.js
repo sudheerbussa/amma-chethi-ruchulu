@@ -245,6 +245,16 @@ export function mountRider(app) {
         res.status(400).json({ error: 'No COD due on this order' });
         return;
       }
+      if (order.cash_confirmed_at && order.cash_confirmed_by_rider_id) {
+        // Already confirmed (e.g. double tap): keep the first confirmation, report it back unchanged.
+        const expected = Number(order.cash_expected_paise ?? order.cod_original_due_paise ?? due) || 0;
+        const collected = Number(order.cod_collected_paise) || 0;
+        res.json({
+          ok: true, already: true, job: jobDto(order),
+          mismatch: order.cash_mismatch === true, expected_paise: expected, collected_paise: collected, diff_paise: collected - expected,
+        });
+        return;
+      }
       let amountPaise = due;
       if (req.body?.amount_rupees != null && req.body.amount_rupees !== '') {
         amountPaise = Math.round(Number(req.body.amount_rupees) * 100);
@@ -255,12 +265,52 @@ export function mountRider(app) {
         res.status(400).json({ error: 'Invalid cash amount' });
         return;
       }
+      // Never block the rider: compare what they say they collected with what was due and flag any difference.
+      const expectedPaise = due;
+      const diffPaise = amountPaise - expectedPaise;
+      const mismatch = diffPaise !== 0;
+      const riderNote = req.body?.note != null ? String(req.body.note).trim().slice(0, 200) : '';
       const updated = await db.updateOrderStatus(order.order_ref, order.status, {
         cod_collected_paise: amountPaise,
         cash_confirmed_at: new Date().toISOString(),
         cash_confirmed_by_rider_id: req.rider.rid,
+        cod_original_due_paise: order.cod_original_due_paise ?? due,
+        cod_collected_via: 'cash',
+        cash_mismatch: mismatch,
+        cash_expected_paise: expectedPaise,
+        cash_diff_paise: diffPaise,
+        cash_rider_note: riderNote || null,
       });
-      res.json({ ok: true, job: jobDto(updated) });
+      if (amountPaise > 0 && typeof db.recordPayment === 'function') {
+        try {
+          await db.recordPayment({
+            order_ref: order.order_ref,
+            phone: order.phone,
+            amount_paise: amountPaise,
+            method: 'cash',
+            source: 'rider_cash',
+            reference: 'rider-cash',
+            recorded_by: 'rider:' + String(req.rider.rid || ''),
+            notes: mismatch
+              ? 'Cash mismatch: expected ' + formatPaise(expectedPaise) + ', collected ' + formatPaise(amountPaise) +
+                ' (' + (diffPaise < 0 ? 'short ' : 'over ') + formatPaise(Math.abs(diffPaise)) + ')' + (riderNote ? ' — ' + riderNote : '')
+              : riderNote || null,
+          });
+        } catch (err) {
+          console.error('[payments] rider cash record failed', order.order_ref, err.message || err);
+        }
+      }
+      if (mismatch) {
+        console.warn('[cash] mismatch', order.order_ref, 'rider', req.rider.rid, 'expected', expectedPaise, 'collected', amountPaise);
+      }
+      res.json({
+        ok: true,
+        job: jobDto(updated),
+        mismatch,
+        expected_paise: expectedPaise,
+        collected_paise: amountPaise,
+        diff_paise: diffPaise,
+      });
     } catch (err) {
       res.status(400).json({ error: err.message || 'Cash confirm failed' });
     }

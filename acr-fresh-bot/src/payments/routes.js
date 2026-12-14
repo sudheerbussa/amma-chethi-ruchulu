@@ -17,8 +17,32 @@ import {
   verifyWebhookSignature,
 } from '../razorpay.js';
 
+/** Payments ledger row for a captured Razorpay payment. Idempotent (order_ref + payment id / razorpay order id). */
+async function recordRazorpayPayment(order, { razorpay_order_id, razorpay_payment_id, amount_paise, source }) {
+  try {
+    const db = getDb();
+    const amount = Math.round(Number(amount_paise) || 0);
+    if (typeof db.recordPayment !== 'function' || amount <= 0) return null;
+    return await db.recordPayment({
+      order_ref: order.order_ref,
+      phone: order.phone,
+      amount_paise: amount,
+      method: 'razorpay',
+      source,
+      reference: razorpay_payment_id || null,
+      razorpay_order_id: razorpay_order_id || null,
+      recorded_by: 'razorpay',
+    });
+  } catch (err) {
+    console.error('[payments] ledger record failed', order?.order_ref, err.message || err);
+    return null;
+  }
+}
+
 /** Mark ACR order paid + WhatsApp thanks (idempotent if already paid). */
-async function markOrderPaidFromRazorpay(order, { razorpay_order_id, razorpay_payment_id }) {
+async function markOrderPaidFromRazorpay(order, { razorpay_order_id, razorpay_payment_id, amount_paise = 0, source = 'razorpay_verify' }) {
+  // Captured money is always logged, even if the order can no longer move to paid (refund review).
+  await recordRazorpayPayment(order, { razorpay_order_id, razorpay_payment_id, amount_paise, source });
   const onlinePaidExtra = {
     razorpay_order_id,
     razorpay_payment_id,
@@ -31,6 +55,11 @@ async function markOrderPaidFromRazorpay(order, { razorpay_order_id, razorpay_pa
     cod_collected_paise: orderHasOpenCod(order)
       ? Math.max(0, Math.round(Number(order.cod_due_paise) || 0))
       : null,
+    ...(orderHasOpenCod(order)
+      ? { cod_original_due_paise: order.cod_original_due_paise ?? Math.round(Number(order.cod_due_paise) || 0), cod_collected_via: 'razorpay' }
+      : {}),
+    ...(Math.round(Number(amount_paise) || 0) > 0 ? { paid_amount_paise: Math.round(Number(amount_paise)) } : {}),
+    ...(razorpay_payment_id ? { payment_reference: razorpay_payment_id } : {}),
   };
   if (
     order.status === 'paid' ||
@@ -321,8 +350,9 @@ export function mountPayments(app) {
 
       // Replay after the order is already settled: nothing to change, nothing to re-check.
       const alreadySettled = PAID_LIKE.has(order.status) && !orderHasOpenCod(order);
+      let boundAmount = null;
       if (!alreadySettled) {
-        const boundAmount = await boundRazorpayAmount(order, razorpay_order_id);
+        boundAmount = await boundRazorpayAmount(order, razorpay_order_id);
         const due = onlinePaymentAmountPaise(order);
         if (boundAmount == null || boundAmount !== due) {
           console.error('verify-payment: amount check failed', {
@@ -343,6 +373,8 @@ export function mountPayments(app) {
       const result = await markOrderPaidFromRazorpay(order, {
         razorpay_order_id,
         razorpay_payment_id,
+        amount_paise: boundAmount || Number(order.razorpay_order_amount_paise) || Number(order.total_paise) || 0,
+        source: 'razorpay_verify',
       });
       if (!result.ok) {
         res.status(400).json({ ok: false, error: result.error });
@@ -465,6 +497,8 @@ export function mountPayments(app) {
       const result = await markOrderPaidFromRazorpay(order, {
         razorpay_order_id,
         razorpay_payment_id: razorpay_payment_id || order.razorpay_payment_id || '',
+        amount_paise: paidPaise,
+        source: 'razorpay_webhook',
       });
       if (!result.ok) {
         console.warn('Razorpay webhook: payment received but order not marked paid - review for refund', {

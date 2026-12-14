@@ -82,8 +82,9 @@ export function zonePickerRows() {
   }));
 }
 
-/** Shape exposed to the web storefront (GET /api/storefront/menu). */
-export function publicDeliveryZones() {
+/** Shape exposed to the web storefront (GET /api/storefront/menu). Pass delivery settings to show admin-set ETAs. */
+export function publicDeliveryZones(settings = null) {
+  const s = settings && typeof settings === 'object' ? settings : {};
   return DELIVERY_ZONES.map((z) => ({
     id: z.id,
     title: z.title,
@@ -91,5 +92,109 @@ export function publicDeliveryZones() {
     max_km: z.max_km,
     fee_paise: z.fee_paise,
     fee_label: formatZoneFee(z.fee_paise),
+    eta_minutes: Math.max(5, Math.round(Number(s['eta_minutes_' + z.id]) || DEFAULT_ETA_MINUTES[z.id])),
   }));
+}
+
+/**
+ * Default customer-facing ETAs (minutes) per distance band for Guntur.
+ * Admin can override per band in Delivery settings (delivery_settings_v1); these are only the defaults.
+ */
+export const DEFAULT_ETA_MINUTES = Object.freeze({ z1: 30, z2: 45, z3: 60, flat: 35 });
+
+/**
+ * Optional Guntur locality list. NEVER required: checkout and WhatsApp ordering accept any text
+ * (listed, unlisted, or blank). "zone" is only a SUGGESTED distance band from the Guntur hub
+ * (approximate road distance, ~km in approx_km); the real fee still comes from the pin / picked band
+ * and staff confirm by call. "aliases" are alternate spellings used to spot a locality in typed addresses.
+ */
+export const GUNTUR_LOCALITIES = Object.freeze(
+  [
+    { name: 'Railpet', zone: 'z1', approx_km: 1.5, aliases: ['rail pet'] },
+    { name: 'Old Guntur', zone: 'z1', approx_km: 1.5, aliases: ['oldguntur'] },
+    { name: 'Kothapet', zone: 'z1', approx_km: 1.5, aliases: ['kothapeta'] },
+    { name: 'Gujjanagundla', zone: 'z1', approx_km: 1.8, aliases: ['gujjana gundla'] },
+    { name: 'Brodipet', zone: 'z1', approx_km: 1.8, aliases: ['brodie pet', 'brodiepet', 'brodipeta'] },
+    { name: 'Arundelpet', zone: 'z1', approx_km: 1.9, aliases: ['arundal pet', 'arundalpet', 'arundel pet'] },
+    { name: 'AT Agraharam', zone: 'z2', approx_km: 2.5, aliases: ['a t agraharam', 'a.t. agraharam'] },
+    { name: 'Pattabhipuram', zone: 'z2', approx_km: 2.5, aliases: ['pattabhi puram'] },
+    { name: 'Lakshmipuram', zone: 'z2', approx_km: 2.8, aliases: ['laxmipuram', 'lakshmi puram', 'laxmi puram'] },
+    { name: 'Chandramouli Nagar', zone: 'z2', approx_km: 3, aliases: ['chandra mouli nagar', 'chandramoulinagar'] },
+    { name: 'Brindavan Gardens', zone: 'z2', approx_km: 3, aliases: ['brindavan garden', 'brundavan gardens'] },
+    { name: 'Syamala Nagar', zone: 'z2', approx_km: 3, aliases: ['shyamala nagar', 'syamalanagar', 'shyamalanagar'] },
+    { name: 'Navabharath Nagar', zone: 'z2', approx_km: 3.5, aliases: ['navabharat nagar', 'nava bharath nagar', 'navabharathnagar'] },
+    { name: 'Vidyanagar', zone: 'z2', approx_km: 3.5, aliases: ['vidya nagar'] },
+    { name: 'Koritepadu', zone: 'z2', approx_km: 3.5, aliases: ['korite padu'] },
+    { name: 'Sangadigunta', zone: 'z2', approx_km: 3.5, aliases: ['sangadi gunta'] },
+    { name: 'Autonagar', zone: 'z2', approx_km: 3.8, aliases: ['auto nagar'] },
+    { name: 'Inner Ring Road', zone: 'z2', approx_km: 3.8, aliases: ['inner ringroad'] },
+    { name: 'Nallapadu', zone: 'z3', approx_km: 5, aliases: ['nalla padu'] },
+    { name: 'Amaravathi Road', zone: 'z3', approx_km: 5, aliases: ['amaravati road', 'amaravathi rd'] },
+    { name: 'Ring Road', zone: 'z3', approx_km: 6, aliases: ['outer ring road'] },
+    { name: 'Gorantla', zone: 'z3', approx_km: 6, aliases: [] },
+    { name: 'Tadikonda Road', zone: 'z3', approx_km: 7, aliases: ['tadikonda rd'] },
+    { name: 'Pedakakani', zone: 'z3', approx_km: 9, aliases: ['peda kakani'] },
+  ].map((l) => Object.freeze({ ...l, aliases: Object.freeze(l.aliases) })),
+);
+
+const LOCALITY_MAX_LEN = 60;
+
+function localityKey(text) {
+  return ' ' + String(text || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, ' ').trim() + ' ';
+}
+
+// Longest phrases first so "Inner Ring Road" wins over "Ring Road".
+const LOCALITY_PHRASES = GUNTUR_LOCALITIES.flatMap((l) =>
+  [l.name, ...l.aliases].map((p) => ({ key: localityKey(p), locality: l })),
+).sort((a, b) => b.key.length - a.key.length);
+
+/** Exact (case-insensitive) match of a listed locality name or alias, else null. */
+export function localityByName(name) {
+  const k = localityKey(name);
+  if (k.trim() === '') return null;
+  return LOCALITY_PHRASES.find((p) => p.key === k)?.locality || null;
+}
+
+/** Opportunistic: first listed locality named anywhere in free text (case-insensitive, whole words). */
+export function detectGunturLocality(text) {
+  const k = localityKey(text);
+  if (k.trim() === '') return null;
+  for (const p of LOCALITY_PHRASES) {
+    if (k.includes(p.key)) return p.locality;
+  }
+  return null;
+}
+
+/**
+ * Resolve what to store as an order's locality. Never throws and never rejects:
+ *  - listed name/alias  -> canonical name (source "selected", known true)
+ *  - any other text     -> trimmed text as typed (source "typed", known false)
+ *  - blank              -> locality spotted in the address text (source "detected"), else null
+ * @returns {{ locality: string, source: string, known: boolean, zone: string|null } | null}
+ */
+export function resolveLocality(raw, addressText = '') {
+  const typed = String(raw == null ? '' : raw)
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, LOCALITY_MAX_LEN);
+  if (typed && !/^other\b/i.test(typed) && !/^not listed/i.test(typed)) {
+    const hit = localityByName(typed);
+    if (hit) return { locality: hit.name, source: 'selected', known: true, zone: hit.zone };
+    return { locality: typed, source: 'typed', known: false, zone: null };
+  }
+  const found = detectGunturLocality(addressText);
+  if (found) return { locality: found.name, source: 'detected', known: true, zone: found.zone };
+  return null;
+}
+
+/** Order meta fields for a resolved locality ({} when none). */
+export function localityMeta(resolved) {
+  if (!resolved || !resolved.locality) return {};
+  return { locality: resolved.locality, locality_source: resolved.source, locality_known: resolved.known };
+}
+
+/** Shape exposed to the web storefront (GET /api/storefront/menu). */
+export function publicGunturLocalities() {
+  return GUNTUR_LOCALITIES.map((l) => ({ name: l.name, zone: l.zone, approx_km: l.approx_km }));
 }

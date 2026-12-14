@@ -1,4 +1,4 @@
-import { DEFAULT_ZONE_ID, SERVING_AREA, publicDeliveryZones, zoneIds, zoneFeeLabel, zoneTitle } from '../delivery-zones.js';
+import { DEFAULT_ZONE_ID, SERVING_AREA, publicDeliveryZones, publicGunturLocalities, resolveLocality, zoneIds, zoneFeeLabel, zoneTitle } from '../delivery-zones.js';
 import { assessLocation } from '../location-review.js';
 /**
  * Public Fresh storefront APIs — browse, hourly slots (tomorrow onwards, inside delivery windows), zone, checkout.
@@ -39,6 +39,9 @@ import {
   walletBalancePaise,
 } from '../referrals.js';
 import { resolveFromRoot } from '../paths.js';
+import { isSoldOut } from '../orders/stock.js';
+import { freeDeliveryRule } from '../delivery-settings.js';
+import { buildReorder } from '../orders/reorder.js';
 import {
   HELP_TOPICS,
   createHelpTicket,
@@ -187,7 +190,8 @@ function publicItem(dish, defaultImageUrl) {
     has_image: Boolean(own),
     image_url: own || defaultImageUrl || '',
     active: dish.active !== false,
-    out_of_stock: dish.active === false,
+    out_of_stock: dish.active === false || isSoldOut(dish),
+    stock_left: dish.stock_qty != null ? Number(dish.stock_qty) : null,
   };
 }
 
@@ -385,6 +389,12 @@ export function mountStorefront(app) {
       const orderingOpen = openSlots.length > 0;
       const deliveryWindow = deliveryWindowsLabel();
       const minOrder = Number(await db.getMinOrderPaise(nowIst().isoDate)) || 0;
+      let deliverySettings = null;
+      try {
+        deliverySettings = await db.getDeliverySettings();
+      } catch {
+        /* fall back to default ETAs */
+      }
 
       res.setHeader('Cache-Control', 'public, max-age=60');
       res.json({
@@ -408,7 +418,11 @@ export function mountStorefront(app) {
         categories,
         items,
         // Zones / fees come from delivery-zones.js so the page never hard-codes them.
-        deliveryZones: publicDeliveryZones(),
+        deliveryZones: publicDeliveryZones(deliverySettings),
+        // Item 4.5: free delivery above a minimum item value (display only; the server recomputes the fee).
+        freeDelivery: freeDeliveryRule(deliverySettings),
+        // Optional locality picker for checkout: never required, any text is accepted.
+        gunturLocalities: publicGunturLocalities(),
         servingArea: { ...SERVING_AREA, max_km: Number(config.maxDeliveryKm) || 12 },
         checkout: true,
         razorpay: isRazorpayReady(),
@@ -550,6 +564,34 @@ export function mountStorefront(app) {
     }
   });
 
+  // Item 4.2: "Reorder last order" — read-only. Returns the last non-cancelled order's items at today's prices.
+  // Phone: proven by the signed WhatsApp link (t), else the typed phone exactly like /addresses. Never places an order.
+  app.get('/api/storefront/reorder', async (req, res) => {
+    try {
+      if (!allowAddressLookup(req)) {
+        res.status(429).json({ ok: false, error: 'Too many lookups. Try again shortly.' });
+        return;
+      }
+      const tok = String(req.query.t || '').trim();
+      const verified = tok ? verifyStorefrontToken(tok) : null;
+      if (tok && !verified) {
+        res.status(401).json({ ok: false, error: 'Invalid or expired link' });
+        return;
+      }
+      const phone = verified ? verified.phone : normalizeStorefrontPhone(req.query.phone);
+      if (phone.length < 12) {
+        res.status(400).json({ ok: false, error: 'Valid 10-digit WhatsApp number required' });
+        return;
+      }
+      const r = await buildReorder(phone);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, verified: Boolean(verified), ...r });
+    } catch (err) {
+      console.error('[storefront] reorder', err);
+      res.status(500).json({ ok: false, error: 'Could not load last order' });
+    }
+  });
+
   app.get('/api/storefront/zone', (req, res) => {
     const lat = Number(req.query.lat);
     const lng = Number(req.query.lng);
@@ -671,6 +713,9 @@ export function mountStorefront(app) {
         return;
       }
 
+      // Optional locality: listed name, free text, or blank are all fine (never blocks).
+      const localityInfo = resolveLocality(body.locality, address);
+
       let deliveryZone = DEFAULT_ZONE_ID;
       let pinLat;
       let pinLng;
@@ -696,7 +741,7 @@ export function mountStorefront(app) {
         }
       } else {
         // No pin: use the distance the customer picked, else the default zone — admin reviews either way.
-        deliveryZone = pickedOk ? picked : DEFAULT_ZONE_ID;
+        deliveryZone = pickedOk ? picked : localityInfo?.zone || DEFAULT_ZONE_ID;
       }
 
       const result = await createManualOrder({
@@ -709,6 +754,8 @@ export function mountStorefront(app) {
         lat: pinLat,
         lng: pinLng,
         location_name: body.location_name,
+        locality: localityInfo ? localityInfo.locality : undefined,
+        locality_source: localityInfo ? localityInfo.source : undefined,
         items: body.items,
         // Unverified typed numbers: referral is linked via the WhatsApp verify button instead.
         referral_code: checkoutPhoneVerified(body) ? body.referral_code : undefined,
@@ -722,7 +769,7 @@ export function mountStorefront(app) {
       });
 
       if (!result.ok) {
-        res.status(400).json({ ok: false, error: result.error || 'Checkout failed' });
+        res.status(result.code === 'out_of_stock' ? 409 : 400).json({ ok: false, error: result.error || 'Checkout failed', ...(result.stock_short ? { out_of_stock: { code: result.stock_short.code, name: result.stock_short.name, remaining: result.stock_short.remaining } } : {}) });
         return;
       }
 
@@ -737,6 +784,7 @@ export function mountStorefront(app) {
         order_ref: order.order_ref,
         total_paise: order.total_paise,
         delivery_zone: order.delivery_zone,
+        locality: order.locality || null,
         payment_method: isCod ? 'cod' : 'online',
         cod: isCod,
         cod_due_paise: isCod ? order.cod_due_paise || order.total_paise : null,

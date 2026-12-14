@@ -246,6 +246,18 @@
       </div>
     </div>
     <div class="cats" id="chips" role="toolbar" aria-label="Categories"></div>
+    <div class="wrap" id="reorderBox" hidden style="margin:0.5rem auto 0;padding:0 0.75rem">
+      <div class="card-box" style="border:1px solid var(--brand);display:flex;gap:0.6rem;align-items:center;flex-wrap:wrap">
+        <div style="flex:1;min-width:180px">
+          <strong>🔁 Reorder last order</strong>
+          <div class="hint" id="reorderHint">Put your previous items back in the cart at today's prices. You can still add, change or remove items.</div>
+        </div>
+        <button type="button" class="cart-btn" id="reorderBtn" style="padding:0.5rem 0.9rem">Reorder</button>
+        <button type="button" class="ghost" id="reorderHide" aria-label="Hide reorder">✕</button>
+      </div>
+      <p class="hint" id="reorderNote" hidden style="margin:0.35rem 0 0"></p>
+    </div>
+    <div class="wrap" id="freeDelBanner" hidden style="margin:0.5rem auto 0;padding:0 0.75rem"><div class="card-box" style="border:1px dashed var(--brand);font-weight:700" id="freeDelBannerText"></div></div>
     <p class="section-label" id="count">Loading menu…</p>
     <div class="list" id="root"></div>
 
@@ -281,6 +293,57 @@
         review: "Review & pay",
       };
       const CART_KEY = "acr_fresh_cart";
+      const PHONE_KEY = "acr_fresh_phone"; // Item 4.2: last number used on this device (typed at checkout), for "Reorder last order"
+
+      // ---------- Item 4.2: reorder last order ----------
+      const reorder = { data: null };
+      function reorderPhoneQuery() {
+        if (state.waToken) return "t=" + encodeURIComponent(state.waToken);
+        let p = "";
+        try { p = localStorage.getItem(PHONE_KEY) || ""; } catch {}
+        p = String(p).replace(/\D/g, "");
+        return p.length >= 10 ? "phone=" + encodeURIComponent(p) : "";
+      }
+      async function checkReorder() {
+        const box = document.getElementById("reorderBox");
+        if (!box) return;
+        const q = reorderPhoneQuery();
+        if (!q) { box.hidden = true; return; }
+        try {
+          const res = await fetch("/api/storefront/reorder?" + q);
+          const data = await res.json();
+          if (data.ok && data.available) {
+            reorder.data = data;
+            box.hidden = false;
+          } else box.hidden = true;
+        } catch { box.hidden = true; }
+      }
+      function applyReorder() {
+        const d = reorder.data;
+        if (!d) return;
+        const notes = [];
+        let added = 0;
+        (d.lines || []).forEach((l) => {
+          const dish = state.byCode[l.code];
+          if (!dish || dish.active === false || dish.out_of_stock === true) { notes.push(l.name + " (not available)"); return; }
+          const key = lineKey(l.code, l.pack_kg);
+          const qty = Math.max(1, Math.min(30, Math.round(Number(l.qty) || 1)));
+          state.cart[key] = Math.max(Number(state.cart[key]) || 0, qty); // keep anything already in the cart
+          added += 1;
+        });
+        try { localStorage.setItem(CART_KEY, JSON.stringify(state.cart)); } catch {}
+        renderList();
+        updateDock();
+        const note = document.getElementById("reorderNote");
+        const text = [added ? "Added " + added + " item(s) from your last order at today's prices. Add more items or change quantities as you like." : "None of your last order's items are available right now.", d.note || "", notes.length ? "Not added: " + notes.join(", ") + "." : ""].filter(Boolean).join(" ");
+        if (note) { note.textContent = text; note.hidden = false; }
+        if (added) openWizard("cart");
+      }
+      async function autoReorderFromLink() {
+        const params = new URLSearchParams(location.search);
+        if (params.get("reorder") !== "1" || !reorder.data) return;
+        if (!cartCount()) applyReorder(); // never overwrite a cart the customer is building
+      }
 
       const state = {
         items: [],
@@ -304,6 +367,9 @@
         lng: null,
         zone: null,
         km: null,
+        locality: "", // optional Guntur locality (listed name, "__other" or "")
+        localityOther: "",
+        localities: [], // from /api/storefront/menu (gunturLocalities)
         zones: [], // delivery bands + fees — filled from /api/storefront/menu (single server-side source)
         servingNotice: "Currently serving Guntur only",
         slot: "",
@@ -423,6 +489,26 @@
         updateDock();
         if (el.wizard.classList.contains("open") && state.step === "cart") renderStep();
       }
+      // ---------- Item 4.5: free delivery above a minimum order value ----------
+      function freeDeliveryRuleUi() {
+        const r = state.freeDelivery;
+        return r && r.enabled && Number(r.above_paise) > 0 ? r : null;
+      }
+      function renderFreeDeliveryBanner() {
+        const box = document.getElementById("freeDelBanner");
+        const r = freeDeliveryRuleUi();
+        if (!box) return;
+        box.hidden = !r;
+        if (r) document.getElementById("freeDelBannerText").textContent = "🚚 Free delivery on orders above " + paise(r.above_paise) + " (item total)";
+      }
+      function freeDeliveryHintHtml() {
+        const r = freeDeliveryRuleUi();
+        if (!r) return "";
+        const food = foodPaise();
+        if (food >= r.above_paise) return '<p class="hint" style="color:var(--brand);font-weight:700">🎉 Free delivery unlocked!</p>';
+        return '<p class="hint" style="font-weight:700">Add ' + paise(r.above_paise - food) + ' more for free delivery</p>';
+      }
+
       function updateDock() {
         const n = cartCount();
         const f = foodPaise();
@@ -619,7 +705,7 @@
                 state.minOrderPaise && foodPaise() < state.minOrderPaise
                   ? ` · Min order ${paise(state.minOrderPaise)}`
                   : ""
-              }</p>`;
+              }</p>${freeDeliveryHintHtml()}`;
           el.wizBody.querySelectorAll("[data-inc]").forEach((b) =>
             b.addEventListener("click", () => { setQty(b.dataset.inc, (state.cart[b.dataset.inc] || 0) + 1); renderList(); }));
           el.wizBody.querySelectorAll("[data-dec]").forEach((b) =>
@@ -658,6 +744,13 @@
           const newBlock = `
               <label class="f" for="cAddress">Address / landmark</label>
               <textarea class="f" id="cAddress" placeholder="House no, street, area">${esc(state.address)}</textarea>
+              <label class="f" for="cLocality">Guntur locality / area (optional)</label>
+              <select class="f" id="cLocality">
+                <option value="">— Select locality (optional) —</option>
+                ${localityOptionsHtml()}
+                <option value="__other" ${state.locality === "__other" ? "selected" : ""}>Other / not listed</option>
+              </select>
+              <input class="f" id="cLocalityOther" maxlength="60" placeholder="Type your area (optional)" value="${esc(state.localityOther)}" style="${state.locality === "__other" ? "" : "display:none"}" />
               <div class="loc-actions">
                 <button type="button" class="ghost" id="useGps">Use my current location (optional)</button>
                 <label class="f" for="mapsPaste">Or paste Google Maps link / lat,lng (optional)</label>
@@ -703,6 +796,25 @@
           }
           if ($("useGps")) $("useGps").onclick = useGps;
           if ($("usePaste")) $("usePaste").onclick = usePaste;
+          const locSel = $("cLocality");
+          if (locSel) {
+            locSel.onchange = () => {
+              state.locality = locSel.value;
+              const other = $("cLocalityOther");
+              if (other) other.style.display = state.locality === "__other" ? "" : "none";
+              const hit = (state.localities || []).find((l) => l.name === state.locality);
+              const zs = $("cZone");
+              // Suggest a distance band only when there is no GPS pin; the customer can change it or leave it.
+              if (hit && state.lat == null && zs && (state.zones || []).some((z) => z.id === hit.zone)) {
+                zs.value = hit.zone;
+                state.zone = hit.zone;
+                const msg = $("zoneMsg");
+                if (msg) { msg.className = "ok"; msg.textContent = "Suggested distance for " + hit.name + " — change it if your delivery point is farther or nearer."; }
+              }
+            };
+          }
+          const locOther = $("cLocalityOther");
+          if (locOther) locOther.oninput = () => { state.localityOther = locOther.value; };
           const zoneSel = $("cZone");
           if (zoneSel) {
             zoneSel.onchange = () => {
@@ -748,7 +860,7 @@
               <dt>Items total</dt><dd>${paise(foodPaise())}</dd>
               <dt>Name / phone</dt><dd>${esc(state.name || "—")} · ${esc(state.phone)}</dd>
               <dt>Delivery</dt><dd>${esc(zoneTitleText(state.zone) || "To be confirmed by call")}${state.zone && zoneFeeText(state.zone) ? ` · ${esc(zoneFeeText(state.zone))}` : ""}${state.km != null ? ` · ~${state.km} km` : ""}</dd>
-              <dt>Address</dt><dd>${esc(state.address)}</dd>
+              <dt>Address</dt><dd>${esc(state.address)}${chosenLocality() ? ` · ${esc(chosenLocality())}` : ""}</dd>
               <dt>Slot</dt><dd>${esc(slotLabel)}</dd>
               ${referralRowHtml()}
               ${walletRowHtml()}
@@ -780,8 +892,18 @@
       function zoneFeeText(id) { const z = zoneInfo(id); return z ? z.fee_label : ""; }
       function zoneOptionsHtml() {
         return (state.zones || []).map((z) =>
-          `<option value="${esc(z.id)}" ${state.zone === z.id && (state.lat == null || state.pinOutside) ? "selected" : ""}>${esc(z.title)} · ${esc(z.fee_label)}</option>`
+          `<option value="${esc(z.id)}" ${state.zone === z.id && (state.lat == null || state.pinOutside) ? "selected" : ""}>${esc(z.title)} · ${esc(z.fee_label)}${z.eta_minutes ? ` · ~${esc(z.eta_minutes)} min` : ""}</option>`
         ).join("");
+      }
+
+      function localityOptionsHtml() {
+        return (state.localities || []).map((l) =>
+          `<option value="${esc(l.name)}" ${state.locality === l.name ? "selected" : ""}>${esc(l.name)}</option>`
+        ).join("");
+      }
+      function chosenLocality() {
+        if (state.locality === "__other") return (state.localityOther || "").trim();
+        return state.locality || "";
       }
 
       function showZoneMsg() {
@@ -948,6 +1070,10 @@
       function readAddress() {
         const a = $("cAddress");
         if (a) state.address = a.value.trim();
+        const ls = $("cLocality");
+        if (ls) state.locality = ls.value;
+        const lo = $("cLocalityOther");
+        if (lo) state.localityOther = lo.value.trim();
       }
       function readSlot() {
         const s = $("cSlot");
@@ -1009,6 +1135,7 @@
             lat: state.lat,
             lng: state.lng,
             delivery_zone: state.zone || undefined,
+            locality: chosenLocality() || undefined,
             payment: state.payment === "cod" ? "cod" : "unpaid",
             items: entries().map((x) =>
               x.pack_kg != null
@@ -1028,6 +1155,7 @@
           if (!res.ok || !data.ok) throw new Error(data.error || "Checkout failed");
           state.cart = {};
           try { localStorage.removeItem(CART_KEY); } catch {}
+          try { if (!state.phoneLocked && state.phone) localStorage.setItem(PHONE_KEY, String(state.phone).replace(/\D/g, "").slice(-10)); } catch {}
           updateDock();
           if (data.cod) {
             const due = data.cod_due_paise != null ? data.cod_due_paise : data.total_paise;
@@ -1224,6 +1352,9 @@
           state.categories = data.categories || [];
           state.minOrderPaise = Number(data.minOrderPaise) || 0;
           if (Array.isArray(data.deliveryZones) && data.deliveryZones.length) state.zones = data.deliveryZones;
+          state.freeDelivery = data.freeDelivery || null;
+          renderFreeDeliveryBanner();
+          if (Array.isArray(data.gunturLocalities)) state.localities = data.gunturLocalities;
           if (data.servingArea && data.servingArea.notice) state.servingNotice = data.servingArea.notice;
           if (data.leadMinutes) state.leadMinutes = Number(data.leadMinutes) || state.leadMinutes;
           if (data.whatsappUrl) {
@@ -1246,10 +1377,15 @@
           renderChips();
           renderList();
           updateDock();
+          await checkReorder();
+          await autoReorderFromLink();
         } catch {
           el.root.innerHTML = `<div class="empty">Could not load menu. Use WhatsApp or refresh.</div>`;
         }
       }
+
+      document.getElementById("reorderBtn")?.addEventListener("click", applyReorder);
+      document.getElementById("reorderHide")?.addEventListener("click", () => { document.getElementById("reorderBox").hidden = true; });
 
       let t = null;
       el.q.addEventListener("input", () => {

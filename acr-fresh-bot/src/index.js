@@ -12,6 +12,7 @@ import { mountRider } from './riders/routes.js';
 import { mountStorefront } from './storefront/routes.js';
 import { isRazorpayReady } from './razorpay.js';
 import { isDinnerOpen, isLunchOpen, mealCutoffLabel, nowIst } from './cutoffs.js';
+import { cutoffSummary } from './cutoff-info.js';
 import { kitchenCoords } from './geo.js';
 import { runAdminPingReminderSchedule } from './admin/ping-reminder.js';
 import { runBuyListSchedule } from './orders/buy-list.js';
@@ -71,8 +72,10 @@ app.get('/health', async (_req, res) => {
     maxDeliveryKm: config.maxDeliveryKm,
     lunchOpen: isLunchOpen(),
     dinnerOpen: isDinnerOpen(),
+    // Legacy keys (both are the ORDER cutoff label). Prefer the two explicit rules below.
     lunchCutoff: mealCutoffLabel('lunch'),
     dinnerCutoff: mealCutoffLabel('dinner'),
+    ...(() => { try { return cutoffSummary(); } catch { return {}; } })(),
     communityInvite: Boolean(config.communityInviteUrl),
     razorpay: isRazorpayReady(),
     upiFallback: !isRazorpayReady() || config.upiFallback,

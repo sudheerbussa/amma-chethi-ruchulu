@@ -1,3 +1,7 @@
+import { clampLimit, normalizePaymentInput, normalizeRef, normalizeRefundInput, normalizeRefundPatch } from './ledger-shared.js';
+import { foldFinance, isIsoDate, istDateOf, moneyForOrder } from './finance-shared.js';
+import { normalizeSettlementInput, orderCashDay, summarizeRiderCash } from './rider-cash-shared.js';
+import { snapshotItemCosts } from '../reports/costing.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
@@ -51,6 +55,17 @@ function emptyStore() {
     nextFeedbackId: 1,
     nextHelpId: 1,
     nextMessageId: 1,
+  };
+}
+
+/** IST-day range predicate for ISO timestamps (JSON store reports). */
+function rangeTest(from, to) {
+  const f = from && isIsoDate(String(from)) ? String(from) : null;
+  const t = to && isIsoDate(String(to)) ? String(to) : null;
+  return (ts) => {
+    if (!f && !t) return true;
+    const d = istDateOf(ts);
+    return Boolean(d) && (!f || d >= f) && (!t || d <= t);
   };
 }
 
@@ -295,6 +310,7 @@ export function createJsonStore() {
       return sortDishesBySeed(
         s.dishes.filter((d) => {
           if (!d.active) return false;
+          if (d.stock_qty != null && Number(d.stock_qty) <= 0) return false;
           if (meal && d.meal !== meal && d.meal !== 'both') return false;
           if (category && d.category !== category) return false;
           return true;
@@ -637,11 +653,13 @@ export function createJsonStore() {
             };
       const deliverySlot = order.delivery_slot || meta.delivery_slot || null;
       if (deliverySlot && !meta.delivery_slot) meta.delivery_slot = deliverySlot;
+      const costMap = new Map((s.dishes || []).filter((d) => d.cost_paise != null).map((d) => [d.code, Number(d.cost_paise)]));
       const row = {
         id: s.nextOrderId++,
         ...order,
+        ...(Array.isArray(order.items) ? { items: snapshotItemCosts(order.items, costMap) } : {}),
         // Postgres spreads order.meta on read; mirror the location-review flags so the JSON fallback shows them too.
-        ...Object.fromEntries(Object.entries(meta).filter(([k]) => k.startsWith('location_review_'))),
+        ...Object.fromEntries(Object.entries(meta).filter(([k]) => k.startsWith('location_review_') || k.startsWith('locality') || k === 'stock_reserved' || k.startsWith('reminder_'))),
         delivery_slot: deliverySlot,
         discount_paise: order.discount_paise ?? meta.discount_paise ?? 0,
         offers_applied: order.offers_applied || meta.offers_applied || [],
@@ -793,6 +811,8 @@ export function createJsonStore() {
         if (patch.meta.cod_due_paise != null) order.cod_due_paise = patch.meta.cod_due_paise;
         if (patch.meta.payment_method != null) order.payment_method = patch.meta.payment_method;
         if (patch.meta.free_delivery != null) order.free_delivery = patch.meta.free_delivery;
+        // Postgres spreads meta on read; mirror final-weight fields so the JSON fallback shows them too.
+        for (const [k, v] of Object.entries(patch.meta)) if (k.startsWith('weight_') || k.startsWith('reminder_')) order[k] = v;
       }
       order.updated_at = new Date().toISOString();
       save();
@@ -1008,6 +1028,242 @@ export function createJsonStore() {
       }
       rows.sort((a, b) => String(b.updated_at || b.created_at || '').localeCompare(String(a.updated_at || a.created_at || '')));
       return rows.slice(0, Math.min(Math.max(Number(limit) || 80, 1), 200)).map((o) => ({ ...o }));
+    },
+
+    // ---------- Payments ledger & refunds (manual UPI / cash / wallet) ----------
+    async recordPayment(input = {}) {
+      const p = normalizePaymentInput(input);
+      const s = load();
+      if (!Array.isArray(s.payments)) s.payments = [];
+      const dup = s.payments.find(
+        (x) =>
+          x.order_ref === p.order_ref &&
+          ((p.reference && x.reference === p.reference) ||
+            (p.method === 'razorpay' && p.razorpay_order_id && x.method === 'razorpay' && x.razorpay_order_id === p.razorpay_order_id)),
+      );
+      if (dup) return { payment: { ...dup }, duplicate: true };
+      s.nextPaymentId = Math.max(Number(s.nextPaymentId) || 1, s.payments.length + 1);
+      const row = { id: s.nextPaymentId++, ...p, created_at: new Date().toISOString() };
+      s.payments.push(row);
+      save();
+      return { payment: { ...row }, duplicate: false };
+    },
+    async listPayments({ order_ref = null, method = null, limit = 100 } = {}) {
+      const ref = order_ref ? normalizeRef(order_ref) : null;
+      return (load().payments || [])
+        .filter((x) => (!ref || x.order_ref === ref) && (!method || x.method === method))
+        .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)) || b.id - a.id)
+        .slice(0, clampLimit(limit))
+        .map((x) => ({ ...x }));
+    },
+    /** Dashboard money summary (Item 2.2) — JSON-store twin of the Postgres SQL aggregate. */
+    async getFinancialSummary({ from = null, to = null } = {}) {
+      const s = load();
+      const f = from && isIsoDate(String(from)) ? String(from) : null;
+      const t = to && isIsoDate(String(to)) ? String(to) : null;
+      const inRange = (ts) => {
+        if (!f && !t) return true;
+        const d = istDateOf(ts);
+        if (!d) return false;
+        return (!f || d >= f) && (!t || d <= t);
+      };
+      const byRef = new Map();
+      for (const p of s.payments || []) {
+        if (!byRef.has(p.order_ref)) byRef.set(p.order_ref, []);
+        byRef.get(p.order_ref).push(p);
+      }
+      const money = (s.orders || [])
+        .filter((o) => inRange(o.created_at))
+        .map((o) => moneyForOrder(o, byRef.get(String(o.order_ref).toUpperCase()) || []));
+      const refunds = (s.refunds || []).filter((r) => inRange(r.created_at));
+      return foldFinance(money, refunds);
+    },
+    // ---------- Rider cash handover sheet (Item 2.3) ----------
+    // ---------- Reports helpers (Item 2.4) ----------
+    async listOrdersInRange({ from = null, to = null } = {}) {
+      const inR = rangeTest(from, to);
+      return (load().orders || []).filter((o) => inR(o.created_at)).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)) || a.id - b.id).map((o) => ({ ...o }));
+    },
+    async listOrdersForPhone(phone, { limit = 1000 } = {}) {
+      const p = String(phone || '');
+      return (load().orders || []).filter((o) => o.phone === p).sort((a, b) => b.id - a.id).slice(0, Math.max(1, Number(limit) || 1000)).map((o) => ({ ...o }));
+    },
+    async listPaymentsInRange({ from = null, to = null } = {}) {
+      const inR = rangeTest(from, to);
+      return (load().payments || []).filter((x) => inR(x.created_at)).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)) || a.id - b.id).map((x) => ({ ...x }));
+    },
+    async listRefundsInRange({ from = null, to = null } = {}) {
+      const inR = rangeTest(from, to);
+      return (load().refunds || []).filter((x) => inR(x.created_at) || (x.completed_at && inR(x.completed_at))).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)) || a.id - b.id).map((x) => ({ ...x }));
+    },
+    async listRiderSettlementsInRange({ from = null, to = null } = {}) {
+      const f = from && isIsoDate(String(from)) ? String(from) : null;
+      const t = to && isIsoDate(String(to)) ? String(to) : null;
+      return (load().rider_settlements || []).filter((x) => (!f || x.service_date >= f) && (!t || x.service_date <= t)).sort((a, b) => String(a.service_date).localeCompare(String(b.service_date)) || a.id - b.id).map((x) => ({ ...x }));
+    },
+    async listPaymentsForOrders(refs = []) {
+      const set = new Set((refs || []).map(normalizeRef));
+      return (load().payments || []).filter((x) => set.has(x.order_ref)).map((x) => ({ ...x }));
+    },
+    async listRefundsForOrders(refs = []) {
+      const set = new Set((refs || []).map(normalizeRef));
+      return (load().refunds || []).filter((x) => set.has(x.order_ref)).map((x) => ({ ...x }));
+    },
+    async setDishStockQty(code, qty) {
+      const s = load();
+      const dish = (s.dishes || []).find((d) => d.code === String(code || '').toUpperCase());
+      if (!dish) return null;
+      dish.stock_qty = qty == null ? null : Math.round(Number(qty) * 1000) / 1000;
+      save();
+      return { ...dish };
+    },
+    async reserveDishStock(needs = []) {
+      const s = load();
+      const milli = (v) => Math.round(Number(v) * 1000);
+      const plan = [];
+      for (const nd of needs) {
+        const dish = (s.dishes || []).find((d) => d.code === String(nd.code || '').toUpperCase());
+        if (!dish || dish.stock_qty == null) continue;
+        if (milli(dish.stock_qty) < milli(nd.qty)) {
+          return { ok: false, short: { code: dish.code, name: dish.name, remaining: Math.max(0, Number(dish.stock_qty)), requested: Number(nd.qty) } };
+        }
+        plan.push([dish, nd]);
+      }
+      for (const [dish, nd] of plan) dish.stock_qty = (milli(dish.stock_qty) - milli(nd.qty)) / 1000;
+      if (plan.length) save();
+      return { ok: true, reserved: plan.map(([dish, nd]) => ({ code: dish.code, qty: Number(nd.qty) })) };
+    },
+    async restockDishes(list = []) {
+      const s = load();
+      let changed = false;
+      for (const d of list || []) {
+        const dish = (s.dishes || []).find((x) => x.code === String(d && d.code || '').toUpperCase());
+        const qty = Number(d && d.qty);
+        if (!dish || dish.stock_qty == null || !Number.isFinite(qty) || qty <= 0) continue;
+        dish.stock_qty = (Math.round(Number(dish.stock_qty) * 1000) + Math.round(qty * 1000)) / 1000;
+        changed = true;
+      }
+      if (changed) save();
+    },
+    async claimStockRelease(orderRef) {
+      const s = load();
+      const ref = String(orderRef || '').trim().toUpperCase();
+      const order = s.orders.find((o) => String(o.order_ref).toUpperCase() === ref);
+      const meta = order && order.meta && typeof order.meta === 'object' ? order.meta : null;
+      if (!meta || !Array.isArray(meta.stock_reserved) || meta.stock_restored_at) return null;
+      meta.stock_restored_at = new Date().toISOString();
+      order.stock_restored_at = meta.stock_restored_at;
+      save();
+      return meta.stock_reserved;
+    },
+    async setDishCost(code, costPaise) {
+      const s = load();
+      const dish = (s.dishes || []).find((d) => d.code === String(code || '').toUpperCase());
+      if (!dish) return null;
+      dish.cost_paise = costPaise == null ? null : Math.round(Number(costPaise));
+      save();
+      return { ...dish };
+    },
+    async getRiderCashSummary({ date = null } = {}) {
+      const s = load();
+      const day = date && isIsoDate(String(date)) ? String(date) : istDateOf(new Date());
+      const orders = (s.orders || []).filter((o) => String(o.rider_id || o.meta?.rider_id || '').trim() && orderCashDay(o) === day);
+      const settlements = (s.rider_settlements || [])
+        .filter((x) => x.service_date === day)
+        .sort((a, b) => b.id - a.id)
+        .map((x) => ({ ...x }));
+      return { ...summarizeRiderCash(day, orders, settlements, s.riders || []), settlements };
+    },
+    async recordRiderSettlement(input = {}) {
+      const p = normalizeSettlementInput(input);
+      const sheet = await this.getRiderCashSummary({ date: p.service_date });
+      const row = sheet.summary.find((r) => r.rider_id === p.rider_id);
+      const rider = row ? null : await this.findRiderById(p.rider_id);
+      const s = load();
+      if (!Array.isArray(s.rider_settlements)) s.rider_settlements = [];
+      s.nextSettlementId = Math.max(Number(s.nextSettlementId) || 1, s.rider_settlements.length + 1);
+      const confirmed = row?.confirmed_paise || 0;
+      const rec = {
+        id: s.nextSettlementId++,
+        rider_id: p.rider_id,
+        rider_name: p.rider_name || row?.rider_name || rider?.name || null,
+        rider_phone: p.rider_phone || row?.rider_phone || rider?.phone || null,
+        service_date: p.service_date,
+        expected_paise: row?.expected_paise || 0,
+        confirmed_paise: confirmed,
+        handed_over_paise: p.handed_over_paise,
+        diff_paise: (row?.handed_over_paise || 0) + p.handed_over_paise - confirmed,
+        order_refs: row ? row.orders.map((o) => o.order_ref) : [],
+        notes: p.notes,
+        settled_by: p.settled_by,
+        created_at: new Date().toISOString(),
+      };
+      s.rider_settlements.push(rec);
+      save();
+      return { ...rec };
+    },
+    async listRiderSettlements({ date = null, rider_id = null, limit = 50 } = {}) {
+      const d = date && isIsoDate(String(date)) ? String(date) : null;
+      return (load().rider_settlements || [])
+        .filter((x) => (!d || x.service_date === d) && (!rider_id || x.rider_id === String(rider_id)))
+        .sort((a, b) => b.id - a.id)
+        .slice(0, clampLimit(limit, 50, 500))
+        .map((x) => ({ ...x }));
+    },
+    async listPaymentsForOrder(orderRef) {
+      const ref = normalizeRef(orderRef);
+      return (load().payments || []).filter((x) => x.order_ref === ref).map((x) => ({ ...x }));
+    },
+    async createRefund(input = {}) {
+      const r = normalizeRefundInput(input);
+      const s = load();
+      if (!Array.isArray(s.refunds)) s.refunds = [];
+      if (r.source_key) {
+        const dup = s.refunds.find((x) => x.order_ref === r.order_ref && x.source_key === r.source_key);
+        if (dup) return { refund: { ...dup }, duplicate: true };
+      }
+      s.nextRefundId = Math.max(Number(s.nextRefundId) || 1, s.refunds.length + 1);
+      const row = {
+        id: s.nextRefundId++,
+        ...r,
+        method: 'pending',
+        status: 'pending',
+        reference: null,
+        completed_by: null,
+        created_at: new Date().toISOString(),
+        completed_at: null,
+      };
+      s.refunds.push(row);
+      save();
+      return { refund: { ...row }, duplicate: false };
+    },
+    async getRefund(id) {
+      const n = Math.round(Number(id));
+      const row = (load().refunds || []).find((x) => x.id === n);
+      return row ? { ...row } : null;
+    },
+    async updateRefund(id, patch = {}, { expectStatus = null } = {}) {
+      const n = Math.round(Number(id));
+      const p = normalizeRefundPatch(patch);
+      const s = load();
+      const row = (s.refunds || []).find((x) => x.id === n);
+      if (!row) return null;
+      if (expectStatus && row.status !== expectStatus) return null;
+      Object.assign(row, p);
+      save();
+      return { ...row };
+    },
+    async listRefunds({ status = null, order_ref = null, limit = 200 } = {}) {
+      const ref = order_ref ? normalizeRef(order_ref) : null;
+      return (load().refunds || [])
+        .filter((x) => (!status || x.status === status) && (!ref || x.order_ref === ref))
+        .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)) || b.id - a.id)
+        .slice(0, clampLimit(limit, 200))
+        .map((x) => ({ ...x }));
+    },
+    async listRefundsForOrder(orderRef) {
+      const ref = normalizeRef(orderRef);
+      return (load().refunds || []).filter((x) => x.order_ref === ref).map((x) => ({ ...x }));
     },
   };
 }

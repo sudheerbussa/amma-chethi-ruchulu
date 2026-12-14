@@ -234,6 +234,21 @@ test('webhook: short-paid captures are ignored, order.paid with full amount is a
   assert.equal(none.body.matched, false);
 });
 
+test('payments ledger: verify + webhook replay for the same capture leave exactly one razorpay row', async () => {
+  const ref = await makeOrder();
+  const c = await createRzp(ref);
+  const p = payParams(c.order_id, 'pay_LEDGER1');
+  assert.equal((await post('/api/verify-payment', { order_ref: ref, ...p })).status, 200);
+  const amount = (await getOrder(ref)).razorpay_order_amount_paise;
+  const w = await webhook('payment.captured', { payment: { entity: { id: 'pay_LEDGER1', order_id: c.order_id, amount, status: 'captured' } } });
+  assert.equal(w.status, 200, JSON.stringify(w.body));
+  await post('/api/verify-payment', p);
+  const rows = await getDb().listPaymentsForOrder(ref);
+  assert.equal(rows.length, 1);
+  assert.deepEqual([rows[0].method, rows[0].source, rows[0].reference, rows[0].razorpay_order_id, rows[0].amount_paise], ['razorpay', 'razorpay_verify', 'pay_LEDGER1', c.order_id, amount]);
+  assert.equal((await getOrder(ref)).paid_amount_paise, amount);
+});
+
 test('webhook fails closed in production when RAZORPAY_WEBHOOK_SECRET is unset, and accepts unsigned only outside production', async () => {
   const ref = await makeOrder();
   const c = await createRzp(ref);

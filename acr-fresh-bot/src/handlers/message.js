@@ -1,5 +1,8 @@
 import { DELIVERY_ZONES, DEFAULT_ZONE_ID, zoneBulletLines, zonePickerRows, zoneRangeText, zoneShortLabel, zoneTitle } from '../delivery-zones.js';
 import { assessLocation, locationReviewMeta } from '../location-review.js';
+import { localityMeta, resolveLocality } from '../delivery-zones.js';
+import { releaseReservation, reserveOrderStock, stockMeta } from '../orders/stock.js';
+import { buildReorder, hasReorderableOrder } from '../orders/reorder.js';
 import { handleMarketingPreference } from '../marketing/service.js';
 import { getDb } from '../db.js';
 import { config, isWhatsappFlowAllowed } from '../config.js';
@@ -94,6 +97,7 @@ import { isRazorpayReady, publicPayUrl } from '../razorpay.js';
 import {
   applyOffers,
   applyWalletCredit,
+  applyFreeDeliveryThreshold,
   formatOffersPublicLines,
   freeDeliveryThresholdPaise,
   qualifiesFreeDelivery,
@@ -1095,6 +1099,8 @@ async function beginMealOrdering(phone, _meal, serviceDay) {
   });
 
   // Website only — no WhatsApp Flow / in-chat menu fallback
+  // Item 4.2: returning customers (a previous non-cancelled order) also get "Reorder last order".
+  if (await offerReorderGreeting(phone)) return;
   try {
     const url = storefrontFreshUrl(phone);
     await sendCtaUrl(
@@ -2186,6 +2192,9 @@ async function proceedWithAddress(phone, session, addressText, preferredZone, op
   await sendDeliveryPicker(phone, foodPaise, offers);
 }
 
+/** Test hook: places the order exactly like the WhatsApp flow does after the address/zone steps. */
+export const finalizeOrderForTests = (...args) => finalizeOrder(...args);
+
 async function finalizeOrder(phone, session, deliveryZone) {
   if (!(await guardSessionMealOpen(phone, session))) return;
   const db = getDb();
@@ -2260,6 +2269,7 @@ async function finalizeOrder(phone, session, deliveryZone) {
     referralWelcome,
   });
   pricing = applyWalletCredit(pricing, await walletUseFor(phone, pricing));
+  pricing = applyFreeDeliveryThreshold(pricing, deliverySettings);
   const fee = pricing.delivery_fee_paise;
   const total = pricing.total_paise;
   const discount = pricing.discount_paise;
@@ -2281,6 +2291,13 @@ async function finalizeOrder(phone, session, deliveryZone) {
     ...(i.pack_kg != null ? { pack_kg: i.pack_kg } : {}),
     ...(i.base_code ? { base_code: i.base_code } : {}),
   }));
+  // Item 3.2: limited stock only — a friendly "only X left" message instead of an order (unlimited never blocks).
+  const stock = await reserveOrderStock(items);
+  if (!stock.ok) {
+    await sendText(phone, stock.message);
+    await sendCartActions(phone, { ...session, cart });
+    return;
+  }
   const cust = await db.getCustomer(phone);
 
   await db.saveCustomerAddress(phone, {
@@ -2327,6 +2344,9 @@ async function finalizeOrder(phone, session, deliveryZone) {
         : {}),
       ...(pricing.wallet_paise > 0 ? { wallet_paise: pricing.wallet_paise } : {}),
       ...locationReviewMeta(assessLocation(session.address_lat, session.address_lng)),
+      // Opportunistic tag only: a known Guntur locality named in the typed address. No prompt, never blocks.
+      ...localityMeta(resolveLocality('', session.address)),
+      ...stockMeta(stock.reserved),
       ...(session.address_lat != null ? { delivery_lat: session.address_lat } : {}),
       ...(session.address_lng != null ? { delivery_lng: session.address_lng } : {}),
       ...(session.delivery_distance_km != null
@@ -2457,7 +2477,7 @@ async function sendOrderPayment(phone, {
     `${itemsText}\n` +
     `Food: ${formatPaise(foodPaise)}\n` +
     discountLine +
-    `Delivery (${deliveryLabel}): ${formatPaise(fee)}\n` +
+    `Delivery (${deliveryLabel}): ${fee === 0 && /free/i.test(String(deliveryLabel || '')) ? 'FREE' : formatPaise(fee)}\n` +
     `Total: ${formatPaise(totalPaise)}\n` +
     `Address: ${address}\n\n` +
     payBlock;
@@ -2542,7 +2562,7 @@ async function sendStatus(phone) {
     `${formatLinesText(getOrderLines(order))}\n` +
     `Food: ${formatPaise(order.food_paise ?? order.total_paise - fee + disc)}\n` +
     (disc > 0 ? `Discount: −${formatPaise(disc)}\n` : '') +
-    `Delivery: ${formatPaise(fee)}\n` +
+    `Delivery: ${fee === 0 && order.free_delivery ? 'FREE' : formatPaise(fee)}\n` +
     `Total: ${formatPaise(order.total_paise)}\n` +
     `Address: ${order.address}\n` +
     `Meal: ${order.meal}` +
@@ -2585,6 +2605,53 @@ async function sendStatus(phone) {
       orderCtaButton(),
       { id: 'more_menu', title: 'More' },
     ]);
+  }
+}
+
+/**
+ * Item 4.2: greeting for returning customers — two link buttons is not possible in one WhatsApp CTA,
+ * so offer reply buttons; each answer sends the signed website link (reorder opens with the last order loaded).
+ * Returns false (and sends nothing) for brand-new customers, so their greeting is unchanged.
+ */
+async function offerReorderGreeting(phone) {
+  if (!(await hasReorderableOrder(phone))) return false;
+  try {
+    await sendButtons(
+      phone,
+      copy.storefrontOrderCtaBody(await referPromoLine()),
+      [
+        { id: 'reorder_last', title: 'Reorder last order' },
+        { id: 'order_website', title: 'Order on website' },
+      ],
+      { footer: 'Reorder loads your last items — you can add more' },
+    );
+    return true;
+  } catch (err) {
+    console.error('reorder greeting failed', err.message || err);
+    return false;
+  }
+}
+
+/** Item 4.2: send the signed website link; reorder=1 makes the shop load the last order into the cart. */
+async function sendReorderLink(phone, reorder) {
+  const url = storefrontFreshUrl(phone) + (reorder ? '&reorder=1' : '');
+  let body = reorder
+    ? '🔁 *Reorder last order*\n\nకింది button నొక్కండి — మీ last order items cart లో add అవుతాయి (today prices). తర్వాత కొత్త items add చేయవచ్చు, quantity మార్చవచ్చు.'
+    : copy.storefrontOrderCtaBody(await referPromoLine());
+  if (reorder) {
+    try {
+      const r = await buildReorder(phone);
+      if (r.available && r.note) body += '\n\nℹ️ ' + r.note;
+      if (r.available && !r.lines.length) body = 'Your last order items are not available right now. Open the menu to pick items:\n\n' + (r.note || '');
+    } catch {
+      /* link still works */
+    }
+  }
+  try {
+    await sendCtaUrl(phone, body, { displayText: reorder ? 'Reorder last order' : 'Order on website', url }, { footer: 'Menu · cart · pay' });
+  } catch (err) {
+    console.error('reorder link CTA failed', err.message || err);
+    await sendText(phone, body + '\n\n' + url);
   }
 }
 
@@ -2777,6 +2844,13 @@ export async function handleIncoming(msg) {
 
   if (websiteOrderingOnly()) {
     if (await tryHandleFeedbackReply({ phone, text: raw })) return;
+    // Item 4.2: answers to the returning-customer greeting buttons (or typing "reorder").
+    if (lower === 'reorder_last' || lower === 'order_website' || ['reorder', 'again', 'order again', 'మళ్లీ'].includes(lower)) {
+      if (lower === 'order_website' || (await hasReorderableOrder(phone))) {
+        await sendReorderLink(phone, lower !== 'order_website');
+        return;
+      }
+    }
     if (!websiteModeAllows(lower, session.state)) {
       await sendWebsiteOrderLink(phone);
       return;

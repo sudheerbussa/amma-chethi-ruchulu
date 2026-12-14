@@ -20,6 +20,8 @@ import {
 } from '../ops-notify.js';
 import { storefrontFeedbackUrl } from '../storefront/link.js';
 import { saveOrderFeedback } from './customer-support.js';
+import { autoRefundOnCancel } from './refunds.js';
+import { restoreOrderStock } from './stock.js';
 
 function withCommunityInvite(body) {
   return body + communityInviteBlock(config.communityInviteUrl);
@@ -314,6 +316,22 @@ export async function applyOrderStatus(orderRef, status, { notifyCustomer = true
   const updated = await db.updateOrderStatus(order.order_ref, status, patch);
   if (status === 'delivered' && updated) void rewardReferrerOnDelivery(updated);
   if ((status === 'paid' || status === 'cancelled') && updated) await settleWalletForStatus(updated, status);
+  if (status === 'cancelled' && updated) {
+    // Item 3.2: give reserved limited stock back (once).
+    try {
+      const back = await restoreOrderStock(updated.order_ref);
+      if (back && back.length) console.log('[stock] restored ' + back.map((b) => b.code + ' ' + b.qty).join(', ') + ' on ' + updated.order_ref);
+    } catch (err) {
+      console.error('[stock] restore failed', updated.order_ref, err.message || err);
+    }
+    // Paid / collected money → pending refund for admin (manual UPI / cash or wallet). Never for ₹0 COD.
+    try {
+      const refund = await autoRefundOnCancel(updated);
+      if (refund) console.log('[refunds] pending ' + refund.amount_paise + ' on ' + updated.order_ref);
+    } catch (err) {
+      console.error('[refunds] auto refund failed', updated.order_ref, err.message || err);
+    }
+  }
 
   if (notifyCustomer && updated?.phone) {
     try {

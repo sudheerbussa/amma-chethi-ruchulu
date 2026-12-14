@@ -5,6 +5,11 @@ import { getDb } from '../db.js';
 import { buildBuyList, buyListText, sendBuyList, tomorrowIso } from '../orders/buy-list.js';
 import { config } from '../config.js';
 import { applyOrderStatus } from '../orders/status.js';
+import { adminMarkPaid } from '../orders/mark-paid.js';
+import { isIsoDate, resolveRange } from '../db/finance-shared.js';
+import { EXPORT_KINDS, buildCustomerLedger, buildDailyClose, buildExport, buildMarginReport, resolveDateRange, resolveDay } from '../reports/reports.js';
+import { completeRefund, createManualRefund, dismissRefund } from '../orders/refunds.js';
+import { referralsConfigured } from '../referrals.js';
 import { createManualOrder } from '../orders/create-manual.js';
 import { resolveFromRoot } from '../paths.js';
 import { CATEGORIES } from '../menu.js';
@@ -20,6 +25,13 @@ import {
 import { formatMenuPriceChunks, hoursAndRangeBlurb } from '../menu-text.js';
 import { sendOrderToRiders } from '../ops-notify.js';
 import { reviseOrderShortSupply } from '../orders/revise.js';
+import { parseStockInput } from '../orders/stock.js';
+import { cutoffSummary } from '../cutoff-info.js';
+import { buildPackingSheet } from '../reports/packing.js';
+import { listUnpaidOnlineOrders, sendPaymentReminder } from '../orders/payment-reminders.js';
+import { sendText as sendWhatsAppText } from '../whatsapp.js';
+import { applyFinalWeights, lineOrderedUnits, weightMode, WEIGHABLE_STATUSES } from '../orders/final-weight.js';
+import { getOrderLines as orderLinesForWeights } from '../orders/cart.js';
 import {
   nowIst,
   listDaySlotHours,
@@ -32,6 +44,42 @@ import {
   priceBoardToCsv,
 } from '../price-board-io.js';
 import { adminAuth as auth, adminLoginHandler } from '../admin-auth.js';
+
+/** Item 2.4: dish purchase cost from a request body. undefined = not provided, null = clear. */
+function parseCostInput(body = {}) {
+  let raw;
+  if (Object.prototype.hasOwnProperty.call(body, "cost_paise")) raw = body.cost_paise;
+  else if (Object.prototype.hasOwnProperty.call(body, "cost_rupees")) {
+    if (body.cost_rupees === null || body.cost_rupees === "") return null;
+    raw = Math.round(Number(body.cost_rupees) * 100);
+  } else return undefined;
+  if (raw === null || raw === "") return null;
+  const v = typeof raw === "string" ? Number(raw) : raw;
+  if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v > 10000000) {
+    throw new Error("cost must be a whole number of paise between 0 and 10000000 (or null)");
+  }
+  return v;
+}
+function reportError(res, err, what) {
+  if (err && err.status && err.status < 500) {
+    res.status(err.status).json({ error: err.message });
+    return;
+  }
+  console.error("[reports] " + what + " failed", (err && err.message) || err);
+  res.status(500).json({ error: "Could not build " + what });
+}
+
+/** Mark-paid body → { method, amount_paise, reference, notes } (₹ amount_rupees accepted too). */
+function markPaidInput(body = {}) {
+  const out = {
+    method: body.method ? String(body.method).toLowerCase() : undefined,
+    reference: body.reference != null ? String(body.reference) : undefined,
+    notes: body.notes != null ? String(body.notes) : undefined,
+  };
+  if (body.amount_rupees != null && body.amount_rupees !== "") out.amount_paise = Math.round(Number(body.amount_rupees) * 100);
+  else if (body.amount_paise != null && body.amount_paise !== "") out.amount_paise = Math.round(Number(body.amount_paise));
+  return out;
+}
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -180,8 +228,23 @@ export function mountAdmin(app) {
       }
     });
   });
-  app.get("/admin/api/overview", auth, async (_req, res) => {
+  app.get("/admin/api/overview", auth, async (req, res) => {
     const db = getDb();
+    let range;
+    try {
+      range = resolveRange({ range: req.query.range, from: req.query.from, to: req.query.to });
+    } catch (err) {
+      res.status(err.status || 400).json({ error: err.message || "Invalid range" });
+      return;
+    }
+    let finance = null;
+    if (typeof db.getFinancialSummary === "function") {
+      try {
+        finance = await db.getFinancialSummary({ from: range.from, to: range.to });
+      } catch (err) {
+        console.error("[overview] finance summary failed", err.message || err);
+      }
+    }
     const orders = await db.listOrders(300);
     const feedbacks = await db.listFeedbacks(30);
     const tickets = await db.listHelpTickets(30);
@@ -207,6 +270,8 @@ export function mountAdmin(app) {
       business: config.businessName,
       driver: db.driver || "json",
       today,
+      range,
+      finance,
       stats: {
         revenue_today_paise: revenueToday,
         orders_today: ordersToday,
@@ -242,7 +307,7 @@ export function mountAdmin(app) {
     try {
       const result = await createManualOrder(req.body || {});
       if (!result.ok) {
-        res.status(400).json({ error: result.error || "Could not create order" });
+        res.status(result.code === 'out_of_stock' ? 409 : 400).json({ error: result.error || "Could not create order", ...(result.stock_short ? { out_of_stock: result.stock_short } : {}) });
         return;
       }
       res.json(result);
@@ -467,6 +532,125 @@ export function mountAdmin(app) {
       note: WA_SESSION_NOTE
     });
   });
+  // Item 4.3: unpaid online (non-COD) orders + MANUAL reminder. No scheduler / auto-send / auto-cancel.
+  app.get("/admin/api/unpaid-orders", auth, async (_req, res) => {
+    try {
+      const orders = await listUnpaidOnlineOrders();
+      res.json({ orders, count: orders.length, note: "Manual reminders only. Outside the 24h WhatsApp window the button is disabled — call the customer." });
+    } catch (err) {
+      console.error("unpaid orders failed", err);
+      res.status(500).json({ error: "Could not load unpaid orders" });
+    }
+  });
+
+  app.post("/admin/api/orders/:ref/payment-reminder", auth, async (req, res) => {
+    try {
+      if (!req.body || req.body.confirm !== true) {
+        res.status(400).json({ error: "Confirmation required" });
+        return;
+      }
+      const out = await sendPaymentReminder(req.params.ref, { send: sendWhatsAppText, by: req.adminUser || req.admin?.username || null });
+      if (!out.ok) {
+        res.status(out.status || 400).json({ error: out.error, outside_window: Boolean(out.outside_window) });
+        return;
+      }
+      res.json(out);
+    } catch (err) {
+      console.error("payment reminder failed", err);
+      res.status(500).json({ error: "Could not send reminder" });
+    }
+  });
+
+  // Item 3.3: slot-wise packing / picking sheet (date + optional hour slot, grouped by Guntur locality).
+  app.get("/admin/api/packing-sheet", auth, async (req, res) => {
+    try {
+      const date = String(req.query.date || nowIst().isoDate).slice(0, 10);
+      const sheet = await buildPackingSheet({ date, slot: req.query.slot, statuses: req.query.statuses });
+      res.json(sheet);
+    } catch (err) {
+      if (err && err.status) {
+        res.status(err.status).json({ error: err.message });
+        return;
+      }
+      console.error("packing sheet failed", err);
+      res.status(500).json({ error: "Could not build packing sheet" });
+    }
+  });
+
+  // Item 3.2: optional stock in the selling unit (kg / pcs / bunch / pack). Blank or null = unlimited.
+  app.put("/admin/api/dishes/:code/stock", auth, async (req, res) => {
+    let qty;
+    try {
+      qty = parseStockInput(req.body || {});
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+      return;
+    }
+    if (qty === undefined) {
+      res.status(400).json({ error: "stock_qty required (number, or null / blank for unlimited)" });
+      return;
+    }
+    const dish = await getDb().setDishStockQty(String(req.params.code || "").toUpperCase(), qty);
+    if (!dish) {
+      res.status(404).json({ error: "Dish not found" });
+      return;
+    }
+    res.json({ ok: true, dish });
+  });
+
+  // Item 3.2: packing-stage final weights.
+  app.get("/admin/api/orders/:ref/final-weights", auth, async (req, res) => {
+    const order = await getDb().findOrderByRef(String(req.params.ref || "").trim().toUpperCase());
+    if (!order) {
+      res.status(404).json({ error: "Order not found" });
+      return;
+    }
+    const current = Array.isArray(order.items) ? order.items : [];
+    const originals = Array.isArray(order.weight_original_items) ? order.weight_original_items : orderLinesForWeights(order);
+    res.json({
+      ok: true,
+      order_ref: order.order_ref,
+      status: order.status,
+      editable: WEIGHABLE_STATUSES.has(order.status),
+      mode: weightMode(order),
+      total_paise: Number(order.total_paise) || 0,
+      base_total_paise: order.weight_original_total_paise != null ? Number(order.weight_original_total_paise) : Number(order.total_paise) || 0,
+      cod_due_paise: order.cod_due_paise != null ? Number(order.cod_due_paise) : null,
+      weight_adjustment_paise: order.weight_adjustment_paise ?? null,
+      weight_wallet_credited_paise: order.weight_wallet_credited_paise ?? 0,
+      weight_absorbed_paise: order.weight_absorbed_paise ?? 0,
+      weight_adjusted_at: order.weight_adjusted_at || null,
+      weight_adjusted_by: order.weight_adjusted_by || null,
+      lines: originals.map((l, index) => {
+        const u = lineOrderedUnits(l);
+        const cur = current[index] || {};
+        return {
+          index, code: l.code, name: l.base_name || l.name, qty: Number(l.qty) || 0, unit: u.unit, ordered: u.ordered,
+          original_line_paise: Math.round(l.line_paise != null ? Number(l.line_paise) : (Number(l.unit_price_paise) || 0) * (Number(l.qty) || 0)),
+          weighed: cur.weighed_qty != null ? Number(cur.weighed_qty) : null,
+          final_line_paise: cur.final_line_paise != null ? Number(cur.final_line_paise) : null,
+        };
+      }),
+    });
+  });
+  app.post("/admin/api/orders/:ref/final-weights", auth, async (req, res) => {
+    try {
+      const result = await applyFinalWeights(req.params.ref, {
+        lines: (req.body || {}).lines,
+        note: (req.body || {}).note,
+        by: String(req.adminUser || req.admin?.user || config.adminUser || "admin"),
+      });
+      if (!result.ok) {
+        res.status(result.status || 400).json({ error: result.error });
+        return;
+      }
+      res.json(result);
+    } catch (err) {
+      console.error("final weights failed", err);
+      res.status(500).json({ error: err.message || "Final weights failed" });
+    }
+  });
+
   app.post("/admin/api/dishes/:code/active", auth, async (req, res) => {
     const dish = await getDb().setDishActive(req.params.code, Boolean(req.body?.active));
     if (!dish) {
@@ -644,8 +828,19 @@ export function mountAdmin(app) {
       eta_minutes_z1: body.eta_minutes_z1 != null ? body.eta_minutes_z1 : current.eta_minutes_z1,
       eta_minutes_z2: body.eta_minutes_z2 != null ? body.eta_minutes_z2 : current.eta_minutes_z2,
       eta_minutes_z3: body.eta_minutes_z3 != null ? body.eta_minutes_z3 : current.eta_minutes_z3,
-      eta_minutes_flat: body.eta_minutes_flat != null ? body.eta_minutes_flat : current.eta_minutes_flat
+      eta_minutes_flat: body.eta_minutes_flat != null ? body.eta_minutes_flat : current.eta_minutes_flat,
+      // Item 4.5: free delivery above a minimum item value (kept unless the request changes it).
+      free_delivery_enabled: body.free_delivery_enabled != null ? body.free_delivery_enabled === true || body.free_delivery_enabled === "true" : Boolean(current.free_delivery_enabled),
+      free_delivery_above_paise: current.free_delivery_above_paise
     };
+    if (body.free_delivery_above_paise != null || body.free_delivery_above_rupees != null) {
+      const p = body.free_delivery_above_paise != null ? Math.round(Number(body.free_delivery_above_paise)) : Math.round(Number(body.free_delivery_above_rupees) * 100);
+      if (!Number.isFinite(p) || p < 100 || p > 10000000) {
+        res.status(400).json({ error: "Free delivery amount must be between Rs 1 and Rs 1,00,000" });
+        return;
+      }
+      next.free_delivery_above_paise = p;
+    }
     if (body.apply_only_today === true && body.set_default !== true) {
       next.mode = current.mode;
       next.flat_paise = current.flat_paise;
@@ -715,6 +910,7 @@ export function mountAdmin(app) {
     res.json({
       settings,
       today,
+      cutoffs: cutoffSummary(),
       slots_today: slotsToday,
       effective: {
         min_order_paise: minOrderPaise,
@@ -866,12 +1062,20 @@ export function mountAdmin(app) {
     }
     const priceRupees = body.price_rupees != null ? Number(body.price_rupees) : null;
     const price = body.price_paise != null ? Number(body.price_paise) : priceRupees != null ? Math.round(priceRupees * 100) : existing.price_paise;
-    const dish = await getDb().upsertDish({
+    let cost;
+    try {
+      cost = parseCostInput(body);
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+      return;
+    }
+    let dish = await getDb().upsertDish({
       ...existing,
       ...body,
       code,
       price_paise: price
     });
+    if (cost !== undefined) dish = await getDb().setDishCost(code, cost);
     res.json({ dish });
   });
   app.get("/admin/api/customers", auth, async (req, res) => {
@@ -1217,11 +1421,14 @@ export function mountAdmin(app) {
     }
     if (req.body?.eta_minutes != null) extra.eta_minutes = Number(req.body.eta_minutes);
     if (status === "paid") {
-      extra.paid_via = "admin";
-      extra.payment_method = "prepaid";
-      extra.cod_due_paise = 0;
-      extra.cash_confirmed_at = new Date().toISOString();
-      extra.cod_collected_paise = null;
+      // Mark paid records mode / amount / reference in the payments ledger and keeps the COD trail.
+      const paid = await adminMarkPaid(req.params.ref, { ...markPaidInput(req.body), notify });
+      if (!paid.ok) {
+        res.status(paid.status || 400).json({ error: paid.error });
+        return;
+      }
+      res.json(paid);
+      return;
     }
     const result = await applyOrderStatus(req.params.ref, status, {
       notifyCustomer: notify,
@@ -1232,6 +1439,223 @@ export function mountAdmin(app) {
       return;
     }
     res.json(result);
+  });
+
+  /** Mark paid (UPI / cash / Razorpay) with amount + reference — also settles an open COD due. */
+  app.post("/admin/api/orders/:ref/mark-paid", auth, async (req, res) => {
+    try {
+      const paid = await adminMarkPaid(req.params.ref, { ...markPaidInput(req.body), notify: req.body?.notify !== false });
+      if (!paid.ok) {
+        res.status(paid.status || 400).json({ error: paid.error });
+        return;
+      }
+      res.json(paid);
+    } catch (err) {
+      console.error("mark-paid failed", err);
+      res.status(500).json({ error: "Mark paid failed" });
+    }
+  });
+
+  // ---------- Payments ledger & refunds (manual UPI / cash or wallet credit; no Razorpay API refunds) ----------
+  /** Rider cash handover sheet (Item 2.3): per-rider COD cash for one IST delivery day + recorded handovers. */
+  app.get("/admin/api/riders/settlements", auth, async (req, res) => {
+    const db = getDb();
+    const date = req.query.date ? String(req.query.date) : todayIsoIst();
+    if (!isIsoDate(date)) {
+      res.status(400).json({ error: "date must be YYYY-MM-DD" });
+      return;
+    }
+    try {
+      const sheet = await db.getRiderCashSummary({ date });
+      const recent = await db.listRiderSettlements({ limit: 30 });
+      res.json({ ok: true, date: sheet.date, summary: sheet.summary, settlements: sheet.settlements, recent, totals: sheet.totals });
+    } catch (err) {
+      console.error("[riders] settlements", err.message || err);
+      res.status(500).json({ error: "Could not load rider cash sheet" });
+    }
+  });
+  app.post("/admin/api/riders/settlements", auth, async (req, res) => {
+    const db = getDb();
+    const body = req.body || {};
+    const date = body.date ? String(body.date) : todayIsoIst();
+    let handed = body.handed_over_paise;
+    if ((handed == null || handed === "") && body.handed_over_rupees != null && body.handed_over_rupees !== "") {
+      handed = Math.round(Number(body.handed_over_rupees) * 100);
+    }
+    try {
+      const riderId = String(body.rider_id || "").trim();
+      if (!riderId) throw Object.assign(new Error("rider_id required"), { status: 400 });
+      const before = await db.getRiderCashSummary({ date: isIsoDate(date) ? date : todayIsoIst() });
+      const known = before.summary.some((r) => r.rider_id === riderId) || (await db.findRiderById(riderId));
+      if (!known) throw Object.assign(new Error("Rider not found"), { status: 404 });
+      const settlement = await db.recordRiderSettlement({
+        rider_id: riderId,
+        date,
+        handed_over_paise: handed,
+        notes: body.notes,
+        settled_by: String(req.adminUser || req.admin?.user || "admin"),
+      });
+      const sheet = await db.getRiderCashSummary({ date: settlement.service_date });
+      res.json({ ok: true, settlement, date: sheet.date, summary: sheet.summary, settlements: sheet.settlements, totals: sheet.totals });
+    } catch (err) {
+      const status = err.status || (/required|must be|unreasonably/.test(String(err.message)) ? 400 : 500);
+      if (status === 500) console.error("[riders] record settlement", err.message || err);
+      res.status(status).json({ error: status === 500 ? "Could not record handover" : err.message });
+    }
+  });
+  // ---------- Item 2.4: purchase cost, margins, daily close, customer ledger, CSV / GST exports ----------
+  app.put("/admin/api/dishes/:code/cost", auth, async (req, res) => {
+    const code = String(req.params.code || "").toUpperCase();
+    let cost;
+    try {
+      cost = parseCostInput(req.body || {});
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+      return;
+    }
+    if (cost === undefined) {
+      res.status(400).json({ error: "cost_paise (or cost_rupees) required; send null to clear" });
+      return;
+    }
+    const dish = await getDb().setDishCost(code, cost);
+    if (!dish) {
+      res.status(404).json({ error: "Dish not found" });
+      return;
+    }
+    res.json({ ok: true, dish });
+  });
+  app.get("/admin/api/reports/margins", auth, async (req, res) => {
+    try {
+      const { from, to } = resolveDateRange({ from: req.query.from, to: req.query.to });
+      res.json(await buildMarginReport({ from, to }));
+    } catch (err) {
+      reportError(res, err, "margins");
+    }
+  });
+  app.get("/admin/api/reports/daily-close", auth, async (req, res) => {
+    try {
+      res.json(await buildDailyClose(resolveDay(req.query.date)));
+    } catch (err) {
+      reportError(res, err, "daily-close");
+    }
+  });
+  app.get("/admin/api/customers/:phone/ledger", auth, async (req, res) => {
+    try {
+      const ledger = await buildCustomerLedger(req.params.phone);
+      if (!ledger) {
+        res.status(404).json({ error: "No customer or orders for this phone" });
+        return;
+      }
+      res.json(ledger);
+    } catch (err) {
+      reportError(res, err, "customer ledger");
+    }
+  });
+  app.get("/admin/api/exports/:kind", auth, async (req, res) => {
+    const kind = String(req.params.kind || "").toLowerCase();
+    if (!EXPORT_KINDS.includes(kind)) {
+      res.status(404).json({ error: "Unknown export. Use one of: " + EXPORT_KINDS.join(", ") });
+      return;
+    }
+    try {
+      const { from, to } = resolveDateRange({ from: req.query.from, to: req.query.to });
+      const out = await buildExport(kind, { from, to });
+      res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader("Content-Disposition", 'attachment; filename="' + out.filename + '"');
+      res.setHeader("Cache-Control", "no-store");
+      res.send(out.csv);
+    } catch (err) {
+      reportError(res, err, "export " + kind);
+    }
+  });
+  app.get("/admin/api/payments", auth, async (req, res) => {
+    try {
+      const method = ["razorpay", "upi", "cash", "wallet"].includes(String(req.query.method || "")) ? String(req.query.method) : null;
+      const payments = await getDb().listPayments({
+        order_ref: req.query.order_ref ? String(req.query.order_ref) : null,
+        method,
+        limit: req.query.limit,
+      });
+      const total_paise = payments.reduce((s, p) => s + (Number(p.amount_paise) || 0), 0);
+      res.json({ ok: true, payments, count: payments.length, total_paise });
+    } catch (err) {
+      console.error("payments list failed", err);
+      res.status(500).json({ error: "Could not load payments" });
+    }
+  });
+  app.get("/admin/api/refunds", auth, async (req, res) => {
+    try {
+      const raw = String(req.query.status || "").toLowerCase();
+      const status = ["pending", "completed", "dismissed"].includes(raw) ? raw : null;
+      const db = getDb();
+      const refunds = await db.listRefunds({
+        status,
+        order_ref: req.query.order_ref ? String(req.query.order_ref) : null,
+        limit: req.query.limit,
+      });
+      const pending = status === "pending" && !req.query.limit ? refunds : await db.listRefunds({ status: "pending", limit: 500 });
+      res.json({
+        ok: true,
+        refunds,
+        pending_count: pending.length,
+        pending_paise: pending.reduce((s, r) => s + (Number(r.amount_paise) || 0), 0),
+        wallet_available: referralsConfigured(),
+      });
+    } catch (err) {
+      console.error("refunds list failed", err);
+      res.status(500).json({ error: "Could not load refunds" });
+    }
+  });
+  app.post("/admin/api/refunds", auth, async (req, res) => {
+    try {
+      const amount = req.body?.amount_rupees != null && req.body.amount_rupees !== ""
+        ? Math.round(Number(req.body.amount_rupees) * 100)
+        : Math.round(Number(req.body?.amount_paise));
+      const out = await createManualRefund({
+        order_ref: String(req.body?.order_ref || ""),
+        amount_paise: amount,
+        reason: req.body?.reason ? String(req.body.reason) : null,
+        by: "admin",
+      });
+      if (!out.ok) {
+        res.status(out.status || 400).json({ error: out.error });
+        return;
+      }
+      res.json(out);
+    } catch (err) {
+      res.status(400).json({ error: err.message || "Could not create refund" });
+    }
+  });
+  app.post("/admin/api/refunds/:id/complete", auth, async (req, res) => {
+    try {
+      const out = await completeRefund(req.params.id, {
+        method: req.body?.method,
+        reference: req.body?.reference ? String(req.body.reference) : null,
+        notes: req.body?.notes ? String(req.body.notes) : undefined,
+        by: "admin",
+      });
+      if (!out.ok) {
+        res.status(out.status || 400).json({ error: out.error });
+        return;
+      }
+      res.json(out);
+    } catch (err) {
+      console.error("refund complete failed", err);
+      res.status(500).json({ error: "Could not complete refund" });
+    }
+  });
+  app.post("/admin/api/refunds/:id/dismiss", auth, async (req, res) => {
+    try {
+      const out = await dismissRefund(req.params.id, { reason: req.body?.reason ? String(req.body.reason) : null, by: "admin" });
+      if (!out.ok) {
+        res.status(out.status || 400).json({ error: out.error });
+        return;
+      }
+      res.json(out);
+    } catch (err) {
+      console.error("refund dismiss failed", err);
+      res.status(500).json({ error: "Could not dismiss refund" });
+    }
   });
 
   /** Short supply / revised bill — cut delivered qty, recompute total, WhatsApp customer. */

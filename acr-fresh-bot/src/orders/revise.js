@@ -4,6 +4,7 @@
  */
 
 import { getDb } from '../db.js';
+import { autoRefundOnRevision } from './refunds.js';
 import { sendText } from '../whatsapp.js';
 import { formatRevisedBillAlert, notifyAdminsAndRiders } from '../ops-notify.js';
 import {
@@ -159,6 +160,11 @@ export async function reviseOrderShortSupply(orderRef, input = {}) {
       ok: false,
       error: `Cannot revise while status is ${order.status}`,
     };
+  }
+
+  if (order.weight_adjusted_at) {
+    // Item 3.2: a revision would rebuild the bill from list prices and silently drop the saved weights.
+    return { ok: false, error: 'Final weights are already saved for ' + ref + ' — set a missing item to 0 in ⚖️ Final weights instead of Short supply.' };
   }
 
   const originalLines = getOrderLines(order);
@@ -319,6 +325,14 @@ export async function reviseOrderShortSupply(orderRef, input = {}) {
   });
 
   if (!patched) return { ok: false, error: 'Failed to save revision' };
+
+  if (refund_paise > 0) {
+    try {
+      await autoRefundOnRevision(patched, refund_paise, metaPatch.revised_at);
+    } catch (err) {
+      console.error('[refunds] revision refund failed', ref, err.message || err);
+    }
+  }
 
   let notified = false;
   let notify_error = null;

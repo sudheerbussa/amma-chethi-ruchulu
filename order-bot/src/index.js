@@ -2,7 +2,8 @@ import express from 'express';
 import { config } from './config.js';
 import { initDb, getDb } from './db.js';
 import { extractInboundMessages, logInbound } from './whatsapp.js';
-import { forwardWebhook, webhookPhoneNumberId } from './webhook-route.js';
+import { webhookPhoneNumberId } from './webhook-route.js';
+import { getForwardQueue } from './webhook-forward-queue.js';
 import { handleIncoming } from './handlers/message.js';
 import { mountAdmin } from './admin/routes.js';
 import { mountPayments } from './payments/routes.js';
@@ -87,6 +88,7 @@ app.get('/health', async (_req, res) => {
     catalog: Boolean(catalogId),
     catalogImage: Boolean(config.catalogDefaultImageUrl),
     freshWebhookRoute: Boolean(config.freshPhoneNumberId),
+    freshForwardQueue: config.freshPhoneNumberId ? getForwardQueue().stats() : undefined,
     storefrontFood: true,
   });
 });
@@ -116,10 +118,14 @@ app.post('/webhook', requireWebhookSignature, async (req, res) => {
     if (config.freshPhoneNumberId && routeId === config.freshPhoneNumberId) {
       console.log('Webhook forward → acr-fresh-bot', routeId);
       // Forward the exact bytes + Meta signature so Fresh can verify X-Hub-Signature-256 itself.
-      await forwardWebhook(req.body, config.freshWebhookForwardUrl, {
+      // Failed forwards (Fresh down / 5xx) are queued on disk and retried with backoff; Fresh dedupes by message id.
+      const fwd = await getForwardQueue().forward({
+        url: config.freshWebhookForwardUrl,
         rawBody: req.rawBody,
+        body: req.body,
         signature: req.headers['x-hub-signature-256'],
       });
+      if (!fwd.ok) console.error('Webhook forward not delivered yet', fwd.queued ? '(queued for retry)' : fwd.dead ? '(dead-lettered)' : '');
       return;
     }
     const field = req.body?.entry?.[0]?.changes?.[0]?.field;
@@ -174,5 +180,9 @@ app.listen(config.port, () => {
   );
   if (!config.accessToken) {
     console.log('WHATSAPP_ACCESS_TOKEN empty — running in dry-run (logs replies only)');
+  }
+  if (config.freshPhoneNumberId) {
+    getForwardQueue().start();
+    console.log('Fresh webhook forward retry queue running', getForwardQueue().stats());
   }
 });

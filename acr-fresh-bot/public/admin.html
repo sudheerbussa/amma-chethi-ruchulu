@@ -1132,7 +1132,36 @@
         justify-content: flex-end;
         margin-top: 0.75rem;
       }
+          table.pk th, table.pk td { vertical-align: top; }
+          .loc-tag { display: inline-block; margin: 0 6px 2px 0; padding: 1px 8px; border-radius: 999px; background: #e6f4ea; border: 1px solid #a8d5b5; color: #14532d; font-size: 12px; font-weight: 600; white-space: nowrap; }
+          .loc-tag.custom { background: #eef2ff; border-color: #c7d2fe; color: #3730a3; }
           .loc-review { margin-top: 6px; padding: 5px 8px; border-radius: 8px; background: #fff3cd; border: 1px solid #f0c36d; color: #7a4b00; font-size: 12.5px; line-height: 1.35; }
+      .fin-panel { padding: 0.9rem 1rem; }
+      .fin-head { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; justify-content: space-between; margin-bottom: 0.65rem; }
+      .fin-head h2 { margin: 0; }
+      .fin-range { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; }
+      .fin-range .fin-btn { border: 1px solid var(--line); background: #fff; color: var(--text); border-radius: 999px; padding: 0.38rem 0.8rem; font: inherit; font-size: 0.82rem; font-weight: 600; cursor: pointer; touch-action: manipulation; }
+      .fin-range .fin-btn.active { background: var(--accent, #0f766e); border-color: var(--accent, #0f766e); color: #fff; }
+      .fin-custom { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; margin-top: 0.5rem; }
+      .fin-custom label { margin: 0; font-size: 0.78rem; }
+      .fin-custom input[type=date] { width: auto; padding: 0.3rem 0.45rem; font-size: 0.85rem; }
+      .fin-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0.55rem; margin: 0.7rem 0 0.5rem; }
+      .fin-card { border: 1px solid var(--line); border-radius: 12px; padding: 0.65rem 0.75rem; background: #fff; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 0.12rem; }
+      .fin-card .fin-label { font-size: 0.64rem; text-transform: uppercase; letter-spacing: 0.04em; font-weight: 700; color: var(--muted); }
+      .fin-card .fin-value { font-size: 1.2rem; font-weight: 800; letter-spacing: -0.02em; word-break: break-word; }
+      .fin-card .fin-note { font-size: 0.72rem; color: var(--muted); line-height: 1.3; }
+      .fin-card.tone-green { background: linear-gradient(145deg, #ecfdf3, #d1fae5); border-color: #6ee7b7; }
+      .fin-card.tone-teal { background: linear-gradient(145deg, #ecfeff, #cffafe); border-color: #67e8f9; }
+      .fin-card.tone-orange { background: linear-gradient(145deg, #fff7ed, #ffedd5); border-color: #fdba74; }
+      .fin-card.tone-blue { background: linear-gradient(145deg, #eff8ff, #dbeafe); border-color: #93c5fd; }
+      .fin-card.tone-indigo { background: linear-gradient(145deg, #eef4ff, #e0e7ff); border-color: #a5b4fc; }
+      .fin-card.tone-rose { background: linear-gradient(145deg, #fff8fa, #ffe4e9); border-color: #fecdd6; }
+      .fin-card.tone-net { background: #0f766e; border-color: #0f766e; color: #fff; }
+      .fin-card.tone-net .fin-label, .fin-card.tone-net .fin-note { color: #d1fae5; }
+      .fin-counts { display: flex; flex-wrap: wrap; gap: 0.35rem 0.9rem; font-size: 0.82rem; margin-top: 0.2rem; }
+      .fin-counts b { font-weight: 800; }
+      .fin-foot { font-size: 0.72rem; color: var(--muted); margin: 0.5rem 0 0; line-height: 1.4; }
+      .cash-mismatch { display: inline-block; background: #fef3c7; color: #92400e; border: 1px solid #f59e0b; border-radius: 999px; padding: 0.1rem 0.5rem; font-size: 0.72rem; font-weight: 700; }
     </style>
   </head>
   <body>
@@ -1171,6 +1200,7 @@
         <nav class="nav">
           <button type="button" class="active" data-tab="dashboard">Dashboard</button>
           <button type="button" data-tab="orders">Orders</button>
+          <button type="button" data-tab="payments">Refunds &amp; payments <span id="refundNavBadge" class="hub-badge" hidden></span></button>
           <button type="button" data-tab="riders">Riders</button>
           <button type="button" data-tab="kitchen">Packing</button>
           <button type="button" data-tab="menu">Menu</button>
@@ -1215,6 +1245,27 @@
 
         <!-- Dashboard -->
         <section data-panel="dashboard">
+          <div class="panel fin-panel" id="finPanel">
+            <div class="fin-head">
+              <h2>Money &amp; orders <span class="sub" id="finLabel"></span></h2>
+              <div class="fin-range" id="finRange" role="group" aria-label="Date range">
+                <button type="button" class="fin-btn active" data-fin-range="today">Today</button>
+                <button type="button" class="fin-btn" data-fin-range="yesterday">Yesterday</button>
+                <button type="button" class="fin-btn" data-fin-range="7d">7 days</button>
+                <button type="button" class="fin-btn" data-fin-range="month">This month</button>
+                <button type="button" class="fin-btn" data-fin-range="all">All time</button>
+                <button type="button" class="fin-btn" data-fin-range="custom">Custom</button>
+              </div>
+            </div>
+            <div class="fin-custom" id="finCustom" hidden>
+              <label for="finFrom">From</label><input id="finFrom" type="date" />
+              <label for="finTo">To</label><input id="finTo" type="date" />
+              <button type="button" class="btn ghost teal" id="finApply">Apply</button>
+            </div>
+            <div class="fin-grid" id="finGrid"><div class="sub">Loading…</div></div>
+            <div class="fin-counts" id="finCounts"></div>
+            <p class="fin-foot">Dates are IST. Orders, prepaid and COD are counted by the order's created date; refunds by the refund's created date. Unpaid COD is shown as pending, never as collected. ACR Credit used at checkout lowers the bill and is not counted as collected money.</p>
+          </div>
           <div class="stats" id="statsGrid"></div>
           <div class="panel">
             <h2>Quick access</h2>
@@ -1359,7 +1410,7 @@
             <div class="filter-sticky-row">
               <div>
                 <label for="orderSearch">Search</label>
-                <input id="orderSearch" placeholder="ref, phone, name…" />
+                <input id="orderSearch" placeholder="ref, phone, name, locality…" />
               </div>
             </div>
             <details class="panel-filters" id="ordersFilterPanel" open>
@@ -1427,6 +1478,120 @@
         </section>
 
         <!-- Packing (paid → out for delivery) -->
+        <section data-panel="payments" hidden>
+          <div class="panel" id="unpaidPanel">
+            <div class="fin-head">
+              <h2>Unpaid online orders <span class="sub" id="unpaidCount"></span></h2>
+              <div class="fin-range"><button type="button" class="fin-btn" id="unpaidReload">Reload</button></div>
+            </div>
+            <p class="sub" style="margin:0.25rem 0">Online (UPI / Razorpay) orders still waiting for payment. COD orders are not listed. Reminders are <strong>manual only</strong> — nothing is sent automatically. WhatsApp only allows free-form messages within 24h of the customer's last message; otherwise call the customer.</p>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Order</th><th>Customer</th><th>Phone</th><th>Total</th><th>Age</th><th>Delivery</th><th>Last reminder</th><th>Action</th></tr></thead>
+                <tbody id="unpaidBody"><tr><td colspan="8" class="sub">Open this tab to load…</td></tr></tbody>
+              </table>
+            </div>
+            <p class="sub" id="unpaidMsg"></p>
+          </div>
+          <div class="panel fin-panel" id="dcPanel">
+            <div class="fin-head">
+              <h2>Daily close <span class="sub" id="dcLabel"></span></h2>
+              <div class="fin-range">
+                <input id="dcDate" type="date" style="width:auto;padding:0.3rem 0.45rem" aria-label="Day (IST)" />
+                <button type="button" class="fin-btn" id="dcToday">Today</button>
+                <button type="button" class="fin-btn" id="dcYesterday">Yesterday</button>
+                <button type="button" class="fin-btn" id="dcReload">Reload</button>
+                <button type="button" class="fin-btn active" id="dcCopy">Copy summary</button>
+              </div>
+            </div>
+            <div class="fin-grid" id="dcCards"><div class="sub">Open this tab to load…</div></div>
+            <details id="dcItemsBox" style="margin-top:0.4rem">
+              <summary style="cursor:pointer;font-weight:600">Item margins for the day</summary>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Item</th><th>Qty</th><th>Sales</th><th>Purchase cost</th><th>Margin</th><th>Margin %</th></tr></thead>
+                  <tbody id="dcItemsBody"></tbody>
+                </table>
+              </div>
+            </details>
+            <p class="fin-foot" id="dcBasis"></p>
+            <p class="msg" id="dcMsg"></p>
+          </div>
+          <div class="panel" id="exportPanel">
+            <h2>Exports (CSV / GST)</h2>
+            <div class="fin-custom">
+              <label for="expFrom">From</label><input id="expFrom" type="date" />
+              <label for="expTo">To</label><input id="expTo" type="date" />
+              <button type="button" class="fin-btn" data-exp-preset="today">Today</button>
+              <button type="button" class="fin-btn" data-exp-preset="month">This month</button>
+              <button type="button" class="fin-btn" data-exp-preset="lastmonth">Last month</button>
+            </div>
+            <div class="toolbar" style="margin-top:0.6rem">
+              <button type="button" class="btn ghost sky" data-export="orders">Orders CSV</button>
+              <button type="button" class="btn ghost violet" data-export="gst-sales">GST sales register</button>
+              <button type="button" class="btn ghost teal" data-export="payments">Payments CSV</button>
+              <button type="button" class="btn ghost" data-export="refunds">Refunds CSV</button>
+              <button type="button" class="btn ghost" data-export="settlements">Rider settlements CSV</button>
+            </div>
+            <p class="fin-foot">Dates are IST (orders and payments by created date, settlements by delivery day). GST register: fresh vegetables and fruits are exempt (0%); delivery GST is shown only if DELIVERY_GST_PCT is set on the server, otherwise 0%. Downloads use your login token in the request header, never in the link.</p>
+            <p class="msg" id="exportMsg"></p>
+          </div>
+          <div class="note-box">
+            <strong>Refunds &amp; payments</strong>
+            Refunds are paid manually (UPI / cash) or as ACR wallet credit — there is no automatic Razorpay refund.
+            A pending refund is created automatically when a paid order is cancelled or a prepaid bill is revised down.
+          </div>
+          <div class="panel">
+            <h2>Refunds <span id="refundPendingBadge" class="hub-badge" hidden></span></h2>
+            <p class="msg" id="refundSummary">Loading…</p>
+            <div class="toolbar">
+              <select id="refundFilter" aria-label="Refund status">
+                <option value="pending">Pending</option>
+                <option value="completed">Completed</option>
+                <option value="dismissed">Dismissed</option>
+                <option value="">All</option>
+              </select>
+              <button class="btn ghost" type="button" id="ledgerReloadBtn">Reload</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Order</th><th>Amount</th><th>Reason</th><th>Status</th><th>Actions</th></tr></thead>
+                <tbody id="refundsBody"><tr><td colspan="5" class="sub">Loading…</td></tr></tbody>
+              </table>
+            </div>
+            <details style="margin-top:0.75rem">
+              <summary style="cursor:pointer;font-weight:600">+ Add manual refund</summary>
+              <div class="form-grid" style="margin-top:0.5rem">
+                <div><label for="refundAddRef">Order ref</label><input id="refundAddRef" placeholder="F261213-004" /></div>
+                <div><label for="refundAddAmt">Amount (₹)</label><input id="refundAddAmt" type="number" min="1" step="0.01" /></div>
+                <div><label for="refundAddReason">Reason</label><input id="refundAddReason" maxlength="300" placeholder="e.g. damaged item" /></div>
+              </div>
+              <div class="toolbar"><button class="btn" type="button" id="refundAddBtn">Add pending refund</button></div>
+            </details>
+          </div>
+          <div class="panel">
+            <h2>Recent payments</h2>
+            <div class="toolbar">
+              <input id="payFilterRef" placeholder="Order ref (optional)" />
+              <select id="payFilterMethod" aria-label="Payment mode">
+                <option value="">All modes</option>
+                <option value="razorpay">Razorpay</option>
+                <option value="upi">UPI</option>
+                <option value="cash">Cash</option>
+                <option value="wallet">Wallet</option>
+              </select>
+              <button class="btn ghost" type="button" id="payFilterBtn">Filter</button>
+            </div>
+            <p class="msg" id="paySummary"></p>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>When</th><th>Order</th><th>Amount</th><th>Mode</th><th>Source</th><th>Reference</th><th>By</th></tr></thead>
+                <tbody id="paymentsBody"><tr><td colspan="7" class="sub">Loading…</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
         <section data-panel="kitchen" hidden>
           <div class="panel">
             <p class="sub">Paid + out for delivery — pick, pack, and hand to rider.</p>
@@ -1440,6 +1605,20 @@
               </div>
               <pre id="buyListText" style="white-space:pre-wrap;font-size:0.9rem;margin:0"></pre>
               <p class="sub" style="margin:0.35rem 0 0">Paid + unpaid orders (unpaid listed separately to confirm). Sent automatically to admins ~5 min after the 11:30 PM cutoff for tomorrow (admin must have messaged this WhatsApp number in the last 24h).</p>
+            </details>
+            <details class="panel-filters" id="packSheetPanel" open>
+              <summary>📋 Packing sheet (per delivery slot · printable)</summary>
+              <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin:0.5rem 0">
+                <input type="date" id="packDate" aria-label="Delivery date" />
+                <select id="packSlot" aria-label="Delivery slot"><option value="all">All slots</option></select>
+                <label style="display:inline-flex;gap:0.25rem;align-items:center;margin:0"><input type="checkbox" id="packUnpaid" /> include unpaid</label>
+                <label style="display:inline-flex;gap:0.25rem;align-items:center;margin:0"><input type="checkbox" id="packOut" /> include out for delivery</label>
+                <button type="button" id="packLoad">Show sheet</button>
+                <button type="button" class="btn ghost" id="packPrint">🖨 Print</button>
+                <span class="sub" id="packMsg" style="margin:0"></span>
+              </div>
+              <div id="packSheetOut" class="sub">Pick a date and press “Show sheet”.</div>
+              <p class="sub" style="margin:0.35rem 0 0">Items are totalled per delivery date and slot; orders are grouped by Guntur locality (untagged orders under “Other/unknown”). Final weights are used where entered.</p>
             </details>
             <details class="panel-filters" id="kitchenFilterPanel" open>
               <summary>Delivery day · export</summary>
@@ -1473,6 +1652,30 @@
 
         <!-- Riders -->
         <section data-panel="riders" hidden>
+          <div class="panel" id="settlePanel">
+            <div class="fin-head">
+              <h2>Daily cash settlement <span class="sub" id="settleLabel"></span></h2>
+              <div class="fin-range">
+                <label for="settleDate" style="margin:0">Delivery day (IST)</label>
+                <input id="settleDate" type="date" style="width:auto;padding:0.3rem 0.45rem" />
+                <button type="button" class="fin-btn" id="settleToday">Today</button>
+                <button type="button" class="fin-btn" id="settleReload">Reload</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Rider</th><th>COD orders</th><th>Expected</th><th>Rider confirmed</th><th>Mismatch</th><th>Handed over</th><th>Pending</th><th></th></tr></thead>
+                <tbody id="settleBody"><tr><td colspan="8" class="sub">Loading…</td></tr></tbody>
+              </table>
+            </div>
+            <div class="fin-counts" id="settleTotals"></div>
+            <h3 style="margin:0.9rem 0 0.35rem;font-size:0.95rem">Handovers recorded for this day</h3>
+            <div id="settleDayList" class="sub">—</div>
+            <h3 style="margin:0.9rem 0 0.35rem;font-size:0.95rem">Recent handovers (all days)</h3>
+            <div id="settleRecentList" class="sub">—</div>
+            <p class="fin-foot">Expected = COD cash due on orders assigned to the rider for that delivery day. Rider confirmed = cash the rider confirmed in the rider app (a mismatch is flagged when it differs from what was due, but the rider is never blocked). Pending = confirmed minus handed over so far.</p>
+            <p class="msg" id="settleMsg"></p>
+          </div>
           <div class="panel">
             <h2>Delivery riders</h2>
             <p class="sub">Shared roster — saved riders sync to the sister app when configured. Riders log in at <code>/rider</code>.</p>
@@ -1536,7 +1739,8 @@
                     <th>Code</th>
                     <th>Item</th>
                     <th>Price</th>
-                    <th>Actions</th>
+                    <th>Purchase cost ₹ / margin</th>
+                    <th>On/off · stock</th>
                   </tr>
                 </thead>
                 <tbody id="dishesBody"></tbody>
@@ -1788,6 +1992,7 @@
           <div class="panel">
             <h2>Min order &amp; delivery slots</h2>
             <p class="sub" id="opsEffectiveLine">Loading…</p>
+            <p class="sub" id="opsCutoffNote" style="margin-top:0"></p>
             <div class="form-grid">
               <div>
                 <label for="opsMinOrder">Min order (₹)</label>
@@ -1813,7 +2018,7 @@
                 <input id="opsSlotOpen" type="time" step="3600" value="08:00" />
               </div>
               <div>
-                <label for="opsSlotClose">Last slot ends (IST)</label>
+                <label for="opsSlotClose">Slot selection cutoff · last slot ends (IST)</label>
                 <input id="opsSlotClose" type="time" step="3600" value="20:00" />
               </div>
             </div>
@@ -1874,6 +2079,22 @@
               <button class="btn ghost" type="button" id="clearDeliveryOverrideBtn">Clear today override</button>
             </div>
             <p class="msg" id="deliveryMsg"></p>
+            <hr style="margin:0.9rem 0;border:none;border-top:1px solid #ddd" />
+            <h3 style="margin:0 0 0.3rem">Free delivery above a minimum order</h3>
+            <p class="sub" id="freeDelLine" style="margin:0 0 0.4rem"></p>
+            <div class="form-grid">
+              <div>
+                <label for="freeDelEnabled">Free delivery offer</label>
+                <select id="freeDelEnabled"><option value="off">Off</option><option value="on">On</option></select>
+              </div>
+              <div>
+                <label for="freeDelAbove">Free delivery from ₹ (item total after discounts)</label>
+                <input id="freeDelAbove" type="number" min="1" step="1" value="999" />
+              </div>
+            </div>
+            <div class="toolbar"><button class="btn" type="button" id="saveFreeDelBtn">Save free delivery</button></div>
+            <p class="msg" id="freeDelMsg"></p>
+            <p class="sub">Applies to every distance band and to flat-rate days, for web, WhatsApp and admin orders. Orders that qualified keep free delivery even if the total later drops (weights / short items).</p>
             <p class="sub" style="margin-top:0.75rem;">
               Distance days: customer picks km band (₹25 / ₹35 / ₹50). Flat days: no km question; one fee for all.
               Free-delivery offers still waive fee when cart qualifies.
@@ -1891,15 +2112,15 @@
               </div>
               <div>
                 <label for="delEtaZ1">ETA 0–2 km (min)</label>
-                <input id="delEtaZ1" type="number" min="5" max="180" step="1" value="25" />
+                <input id="delEtaZ1" type="number" min="5" max="180" step="1" value="30" />
               </div>
               <div>
                 <label for="delEtaZ2">ETA 2–4 km (min)</label>
-                <input id="delEtaZ2" type="number" min="5" max="180" step="1" value="40" />
+                <input id="delEtaZ2" type="number" min="5" max="180" step="1" value="45" />
               </div>
               <div>
                 <label for="delEtaZ3">ETA 4+ km (min)</label>
-                <input id="delEtaZ3" type="number" min="5" max="180" step="1" value="55" />
+                <input id="delEtaZ3" type="number" min="5" max="180" step="1" value="60" />
               </div>
               <div>
                 <label for="delEtaFlat">ETA flat mode (min)</label>
@@ -2165,6 +2386,8 @@
             <div class="toolbar">
               <button class="btn ghost" type="button" id="selectAllCust">Select all</button>
               <button class="btn ghost" type="button" id="clearCust">Clear selection</button>
+              <input id="ledgerPhoneInput" inputmode="tel" placeholder="Phone for ledger" style="width:auto;max-width:11rem" />
+              <button class="btn ghost teal" type="button" id="ledgerLookupBtn">Open ledger</button>
             </div>
             <div class="cust-list" id="custList"></div>
           </div>
@@ -2272,6 +2495,99 @@
           <button type="button" class="btn" id="msgCustomerSendBtn">Send WhatsApp</button>
         </div>
         <p class="msg" id="msgCustomerOut" style="margin-top:0.65rem"></p>
+      </div>
+    </div>
+
+    <div id="weightsModal" class="modal-backdrop" hidden>
+      <div class="modal-card wide" role="dialog" aria-labelledby="weightsTitle" style="width:min(760px,100%)">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem">
+          <h3 id="weightsTitle" style="margin:0">⚖️ Final weights</h3>
+          <button type="button" class="btn ghost" id="weightsCloseBtn">Close</button>
+        </div>
+        <p class="sub" id="weightsRule" style="margin:0.35rem 0 0.5rem"></p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Item</th><th>Ordered</th><th>Weighed</th><th>Billed</th><th>Final</th></tr></thead>
+            <tbody id="weightsBody"></tbody>
+          </table>
+        </div>
+        <p id="weightsSummary" style="margin:0.6rem 0 0.3rem;font-weight:700"></p>
+        <input id="weightsNote" maxlength="200" placeholder="Note (optional)" style="width:100%" />
+        <div class="modal-actions" style="margin-top:0.6rem;display:flex;gap:0.5rem;justify-content:flex-end">
+          <button type="button" class="btn" id="weightsSaveBtn">Save final weights</button>
+        </div>
+        <p class="msg" id="weightsMsg"></p>
+      </div>
+    </div>
+
+    <div id="ledgerModal" class="modal-backdrop" hidden>
+      <div class="modal-card wide" role="dialog" aria-labelledby="ledgerTitle" style="width:min(860px,100%)">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem">
+          <h3 id="ledgerTitle" style="margin:0">Customer ledger</h3>
+          <button type="button" class="btn ghost" id="ledgerCloseBtn">Close</button>
+        </div>
+        <div id="ledgerBody" style="margin-top:0.6rem"><div class="sub">Loading…</div></div>
+      </div>
+    </div>
+
+    <div id="handoverModal" class="modal-backdrop" hidden>
+      <div class="modal-card" role="dialog" aria-labelledby="handoverTitle">
+        <h3 id="handoverTitle">Record handover</h3>
+        <p class="sub" id="handoverSub" style="margin:0"></p>
+        <div class="form-grid" style="margin-top:0.65rem">
+          <div><label for="handoverAmount">Cash handed over (₹)</label><input id="handoverAmount" type="number" min="0" step="0.01" /></div>
+          <div><label for="handoverNotes">Note (optional)</label><input id="handoverNotes" maxlength="300" placeholder="e.g. ₹50 short, will bring tomorrow" /></div>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn ghost" id="handoverCancelBtn">Cancel</button>
+          <button type="button" class="btn success" id="handoverSaveBtn">Save handover</button>
+        </div>
+        <p class="msg" id="handoverOut" style="margin-top:0.65rem"></p>
+      </div>
+    </div>
+
+    <div id="markPaidModal" class="modal-backdrop" hidden>
+      <div class="modal-card" role="dialog" aria-labelledby="markPaidTitle">
+        <h3 id="markPaidTitle">Mark paid</h3>
+        <p class="sub" id="markPaidSub" style="margin:0"></p>
+        <div class="form-grid" style="margin-top:0.65rem">
+          <div>
+            <label for="markPaidMethod">Mode</label>
+            <select id="markPaidMethod"><option value="upi">UPI</option><option value="cash">Cash</option></select>
+          </div>
+          <div><label for="markPaidAmount">Amount (₹)</label><input id="markPaidAmount" type="number" min="0" step="0.01" /></div>
+          <div><label for="markPaidRef">Reference / UTR</label><input id="markPaidRef" maxlength="120" placeholder="UPI UTR / txn id (optional for cash)" /></div>
+          <div><label for="markPaidNotes">Note (optional)</label><input id="markPaidNotes" maxlength="300" /></div>
+        </div>
+        <label id="markPaidNotifyRow" style="display:flex;gap:0.45rem;align-items:center;margin-top:0.65rem;font-size:0.85rem">
+          <input type="checkbox" id="markPaidNotify" checked />
+          Send WhatsApp payment confirmation to customer
+        </label>
+        <div class="modal-actions">
+          <button type="button" class="btn ghost" id="markPaidCancelBtn">Cancel</button>
+          <button type="button" class="btn success" id="markPaidSaveBtn">Record payment</button>
+        </div>
+        <p class="msg" id="markPaidOut" style="margin-top:0.65rem"></p>
+      </div>
+    </div>
+
+    <div id="refundModal" class="modal-backdrop" hidden>
+      <div class="modal-card" role="dialog" aria-labelledby="refundModalTitle">
+        <h3 id="refundModalTitle">Mark refunded (UPI / Cash)</h3>
+        <p class="sub" id="refundModalSub" style="margin:0"></p>
+        <div class="form-grid" style="margin-top:0.65rem">
+          <div>
+            <label for="refundMethod">Paid back by</label>
+            <select id="refundMethod"><option value="upi">UPI (manual)</option><option value="cash">Cash</option></select>
+          </div>
+          <div><label for="refundRef">Reference / UTR</label><input id="refundRef" maxlength="120" placeholder="UPI UTR (optional for cash)" /></div>
+          <div><label for="refundNotes">Note (optional)</label><input id="refundNotes" maxlength="300" /></div>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn ghost" id="refundCancelBtn">Cancel</button>
+          <button type="button" class="btn success" id="refundSaveBtn">Mark refunded</button>
+        </div>
+        <p class="msg" id="refundOut" style="margin-top:0.65rem"></p>
       </div>
     </div>
 
@@ -2388,6 +2704,7 @@
         offers: ['Offers & slots', 'Min order, hourly capacity, promos + delivery'],
         customers: ['Customers & broadcast', 'Promo / price-list WhatsApp blasts'],
         referrals: ['Referrals', 'Oka Customer, Oka Kotha Family · codes, credit, settings'],
+        payments: ['Refunds & payments', 'Pending refunds (UPI / cash / wallet) and payment log'],
         messages: ['Messages', 'WhatsApp who contacted + full thread'],
         feedback: ['Feedback & help', 'Ratings and support tickets'],
         conversations: ['Inbox', 'WhatsApp threads'],
@@ -3129,8 +3446,11 @@
         const riderBtn =
           '<button type="button" class="btn ghost teal" data-rider-ref="' + esc(o.order_ref || '') +
           '">Send to rider</button>';
+        const weighBtn = ['pending_payment', 'paid', 'preparing', 'out_for_delivery'].includes(o.status)
+          ? '<button type="button" class="btn ghost violet" data-weights-ref="' + esc(o.order_ref) + '" title="Enter actual packed weights — adjusts COD / bill, or credits wallet if underweight on prepaid">⚖️ Final weights</button>'
+          : '';
         const assign = riderAssignControls(o);
-        return statusBtns + reviseBtn + assign + codActionBtns(o) + waBtn + riderBtn;
+        return statusBtns + reviseBtn + weighBtn + assign + codActionBtns(o) + waBtn + riderBtn;
       }
 
       /** Open door-cash balance (COD confirmed, cash not collected yet). */
@@ -3191,9 +3511,17 @@
         return '<div class="loc-review" title="' + esc(why) + '">⚠️ <strong>Location review</strong> — ' + esc(why) + '</div>';
       }
 
+      // Optional Guntur locality tag (listed areas green, customer-typed areas blue) for packing and routing.
+      function orderLocalityTagHtml(o) {
+        if (!o || !o.locality) return '';
+        const custom = o.locality_known === false;
+        const title = 'Locality' + (o.locality_source ? ' (' + o.locality_source + ')' : '') + (custom ? ' — not in the Guntur list' : '');
+        return '<span class="loc-tag' + (custom ? ' custom' : '') + '" title="' + esc(title) + '">📍 ' + esc(o.locality) + '</span>';
+      }
+
       function orderAddressHtml(o) {
-        if (!o?.address && !orderPinUrl(o)) return '';
-        return esc(o.address || '—') + orderPinLinkHtml(o) + orderReviewBadgeHtml(o);
+        if (!o?.address && !orderPinUrl(o) && !o?.locality) return '';
+        return orderLocalityTagHtml(o) + orderWeightBadgeHtml(o) + esc(o.address || '—') + orderPinLinkHtml(o) + orderReviewBadgeHtml(o);
       }
 
       function waSessionHint(lastCustomerAt) {
@@ -3725,7 +4053,7 @@
         if (to) rows = rows.filter((o) => orderServiceDate(o) <= to);
         if (q && !opts.ignoreSearch) {
           rows = rows.filter((o) =>
-            [o.order_ref, o.phone, o.customer_name, o.address, o.service_date, o.service_label, o.delivery_slot, itemsText(o)]
+            [o.order_ref, o.phone, o.customer_name, o.address, o.locality, o.service_date, o.service_label, o.delivery_slot, itemsText(o)]
               .join(' ')
               .toLowerCase()
               .includes(q),
@@ -3980,7 +4308,7 @@
           rupees(o.total_paise) + '</strong>' + fee + '</span></div>' +
           '<div class="m-card-row"><span class="k">Call</span><span class="v">' + phoneLink(o.phone) +
           (o.customer_name ? '<br>' + esc(o.customer_name) : '') + '</span></div>' +
-          (o.address || orderPinUrl(o)
+          (o.address || o.locality || orderPinUrl(o)
             ? '<div class="m-card-row"><span class="k">Addr</span><span class="v">' + orderAddressHtml(o) + '</span></div>'
             : '') +
           '<div class="m-card-row"><span class="k">Placed</span><span class="v">' + esc(placed) + '</span></div>' +
@@ -4039,7 +4367,7 @@
             '<td><span class="status ' + statusToneClass(o) + '">' + esc(statusDisplay(o)) + '</span></td>' +
             '<td>' + itemsHtml(o) + '<div class="sub">' + rupees(o.total_paise) + fee +
             '</div></td>' +
-            '<td>' + phoneLink(o.phone) + '<div class="sub">' +
+            '<td>' + phoneLink(o.phone) + '<div class="sub">' + orderLocalityTagHtml(o) + orderWeightBadgeHtml(o) +
             esc((o.customer_name ? o.customer_name + ' · ' : '') + (o.address || '')) +
             orderPinLinkHtml(o) + '</div>' + orderReviewBadgeHtml(o) + '</td>' +
             '<td><div class="actions">' + (actionBtns(o) || '—') + '</div></td></tr>';
@@ -4249,11 +4577,13 @@
             (d.unit === 'kg' ? '<span class="sub">/kg</span>'
               : (String(d.note || '').toLowerCase().includes('bunch') ? '<span class="sub">/bunch</span>'
                 : (d.unit === 'pc' ? '<span class="sub">/pc</span>' : ''))) + '</td>' +
+            '<td>' + costCell(d) + '</td>' +
             '<td class="actions">' +
             '<button type="button" class="btn ' + (d.active ? 'ghost' : '') + '" data-active="' + d.code +
             '" data-on="' + (d.active ? '0' : '1') + '">' + (d.active ? 'Off' : 'On') + '</button>' +
+            stockCell(d) +
             '</td></tr>';
-        }).join('') || '<tr><td colspan="4" class="sub">No items in this category</td></tr>';
+        }).join('') || '<tr><td colspan="5" class="sub">No items in this category</td></tr>';
         fillCards(
           'dishesCards',
           dishes.length
@@ -4263,10 +4593,11 @@
                   '<div class="m-card-top"><div><div class="m-card-ref mono">' + esc(d.code) + '</div>' +
                   '<div class="m-card-meta">' + esc(d.name) + (d.active ? '' : ' · OFF') + '</div></div>' +
                   '<span class="sub">' + rupees(d.price_paise) + '</span></div>' +
+                  '<div style="margin:0.35rem 0">' + costCell(d) + '</div>' +
                   '<div class="actions">' +
                   '<button type="button" class="btn ' + (d.active ? 'ghost' : '') + '" data-active="' + d.code +
                   '" data-on="' + (d.active ? '0' : '1') + '">' + (d.active ? 'Turn off' : 'Turn on') + '</button>' +
-                  '</div></article>'
+                  '</div>' + stockCell(d) + '</article>'
                 );
               }).join('')
             : '<div class="m-empty">No items in this category</div>',
@@ -4280,6 +4611,7 @@
           '<span><strong>' + esc(c.name || '—') + '</strong> · <span class="mono">' + esc(c.phone) +
           '</span><div class="sub">Orders: ' + (c.order_count || 0) +
           (c.last_order_at ? ' · last ' + new Date(c.last_order_at).toLocaleDateString() : '') +
+          ' · <button type="button" class="btn ghost" style="padding:0.1rem 0.5rem;font-size:0.75rem" data-ledger-phone="' + esc(c.phone) + '">Ledger</button>' +
           '</div></span></label>',
         ).join('') || '<div class="sub" style="padding:0.75rem">No customers yet</div>';
       }
@@ -4511,6 +4843,11 @@
         }
         const s = data.settings || {};
         const e = data.effective || {};
+        const cn = document.getElementById('opsCutoffNote');
+        if (cn && data.cutoffs) {
+          const oc = data.cutoffs.order_cutoff, sc = data.cutoffs.slot_selection_cutoff;
+          cn.innerHTML = '<strong>Two separate cutoffs:</strong> <strong>Order cutoff</strong> ' + esc(oc.display) + ' (' + esc(oc.applies_to) + ' — enforced) · <strong>Slot selection cutoff</strong> ' + esc(sc.display) + ' (this form’s “last slot ends”; stored setting' + (sc.enforced ? '' : ' — not enforced by the slot picker') + '). Order cutoff comes from the server setting ORDER_CUTOFF_TIME, not from this form.';
+        }
         document.getElementById('opsMinOrder').value = Math.round((s.min_order_paise || 0) / 100);
         const openH = s.slot_open_hour != null ? Number(s.slot_open_hour) : 8;
         const closeH = s.slot_close_hour != null ? Number(s.slot_close_hour) : 20;
@@ -4551,6 +4888,12 @@
         const flatR = Math.round((e.flat_paise || s.flat_paise || 0) / 100);
         document.getElementById('delMode').value = s.mode === 'flat' ? 'flat' : 'distance';
         document.getElementById('delFlat').value = Math.round((s.flat_paise || 4000) / 100);
+        const fdSel = document.getElementById('freeDelEnabled');
+        const fdAmt = document.getElementById('freeDelAbove');
+        if (fdSel) fdSel.value = s.free_delivery_enabled ? 'on' : 'off';
+        if (fdAmt) fdAmt.value = Math.round((s.free_delivery_above_paise || 99900) / 100);
+        const fdLine = document.getElementById('freeDelLine');
+        if (fdLine) fdLine.textContent = s.free_delivery_enabled ? 'ON — free delivery from ₹' + Math.round((s.free_delivery_above_paise || 0) / 100) : 'OFF — normal delivery fees apply';
         const trackMap = document.getElementById('delTrackMap');
         const trackPhone = document.getElementById('delTrackPhone');
         const etaZ1 = document.getElementById('delEtaZ1');
@@ -4559,9 +4902,9 @@
         const etaFlat = document.getElementById('delEtaFlat');
         if (trackMap) trackMap.value = s.track_map_url || '';
         if (trackPhone) trackPhone.value = s.delivery_contact || '';
-        if (etaZ1) etaZ1.value = s.eta_minutes_z1 != null ? s.eta_minutes_z1 : 25;
-        if (etaZ2) etaZ2.value = s.eta_minutes_z2 != null ? s.eta_minutes_z2 : 40;
-        if (etaZ3) etaZ3.value = s.eta_minutes_z3 != null ? s.eta_minutes_z3 : 55;
+        if (etaZ1) etaZ1.value = s.eta_minutes_z1 != null ? s.eta_minutes_z1 : 30;
+        if (etaZ2) etaZ2.value = s.eta_minutes_z2 != null ? s.eta_minutes_z2 : 45;
+        if (etaZ3) etaZ3.value = s.eta_minutes_z3 != null ? s.eta_minutes_z3 : 60;
         if (etaFlat) etaFlat.value = s.eta_minutes_flat != null ? s.eta_minutes_flat : 35;
         const effMode = e.mode === 'flat' ? 'FLAT ₹' + Math.round((e.flat_paise || 0) / 100) : 'DISTANCE (zones)';
         const src = e.source === 'day_override' ? ' (today override · ' + (s.day_override?.date || e.date) + ')' : ' (default)';
@@ -4762,7 +5105,7 @@
           const [ord, helps, overview] = await Promise.all([
             api('/admin/api/orders?limit=150'),
             api('/admin/api/helps').catch(() => ({ tickets: state.tickets || [] })),
-            api('/admin/api/overview').catch(() => null),
+            api('/admin/api/overview' + finQuery()).catch(() => null),
           ]);
           const orders = ord.orders || [];
           state.orders = orders;
@@ -4770,6 +5113,7 @@
             state.stats = { ...overview.stats, _today: overview.today };
           }
           if (overview?.today && state.ops) state.ops.today = overview.today;
+          if (overview?.finance) applyOverviewFinance(overview);
           processOrderAlerts(orders);
           if (helps.tickets) {
             state.tickets = helps.tickets;
@@ -4922,12 +5266,17 @@
           (Number(o.cod_due_paise) > 0
             ? '<div class="sub">COD ₹' + Math.round(Number(o.cod_due_paise) / 100) +
               (o.cash_confirmed_at ? ' · cash OK' : ' · pending') + '</div>'
+            : '') +
+          (o.cash_mismatch === true
+            ? '<div class="cash-mismatch" title="Rider confirmed a different amount than was due">⚠️ Cash mismatch · collected ' +
+              rupees(o.cod_collected_paise) + ' vs ' + rupees(o.cash_expected_paise) + ' (' +
+              (Number(o.cash_diff_paise) < 0 ? 'short ' : 'over ') + rupees(Math.abs(Number(o.cash_diff_paise) || 0)) + ')</div>'
             : '');
       }
 
       async function refresh() {
         const results = await Promise.allSettled([
-          api('/admin/api/overview'),
+          api('/admin/api/overview' + finQuery()),
           api('/admin/api/orders?limit=300'),
           api('/admin/api/dishes'),
           api('/admin/api/ammas'),
@@ -4941,6 +5290,9 @@
           api('/admin/api/conversations?limit=150'),
         ]);
         const val = (i) => (results[i].status === 'fulfilled' ? results[i].value : null);
+        refreshLedgerBadge().catch(() => {});
+        if (state.tab === 'payments') loadLedger().catch(() => {});
+        if (state.tab === 'riders') loadSettlements().catch(() => {});
         const overview = val(0);
         const ordersData = val(1);
         const dishesData = val(2);
@@ -4964,6 +5316,7 @@
         }
 
         state.stats = { ...(overview.stats || {}), _today: overview.today };
+        applyOverviewFinance(overview);
         state.orders = ordersData.orders || [];
         state.dishes = dishesData?.dishes || [];
         fillManualDishSelect();
@@ -5528,6 +5881,901 @@
         document.getElementById('priceBoardCards')?.addEventListener('keydown', onPbEnter);
       }
 
+      // ---------- Refunds & payments (manual UPI / cash or wallet credit; no Razorpay API refunds) ----------
+      const ledger = { refunds: [], payments: [], walletAvailable: false, markPaidRef: null, refundId: null };
+      function payModeLabel(m) {
+        return ({ razorpay: 'Razorpay', upi: 'UPI', cash: 'Cash', wallet: 'Wallet', pending: '—' })[m] || m || '—';
+      }
+      function paySourceLabel(s) {
+        return ({ razorpay_verify: 'Razorpay checkout', razorpay_webhook: 'Razorpay webhook', admin_mark_paid: 'Admin mark paid', rider_cash: 'Rider cash', wallet: 'Wallet' })[s] || s || '—';
+      }
+      function setRefundBadge(n) {
+        ['refundNavBadge', 'refundPendingBadge'].forEach((id) => {
+          const el = document.getElementById(id);
+          if (!el) return;
+          el.textContent = String(n);
+          el.hidden = !(n > 0);
+        });
+      }
+      async function refreshLedgerBadge() {
+        const d = await api('/admin/api/refunds?status=pending&limit=1');
+        setRefundBadge(Number(d.pending_count) || 0);
+      }
+      async function loadLedger() {
+        const status = document.getElementById('refundFilter')?.value ?? 'pending';
+        const ref = (document.getElementById('payFilterRef')?.value || '').trim();
+        const method = document.getElementById('payFilterMethod')?.value || '';
+        const qs = new URLSearchParams({ limit: '100' });
+        if (ref) qs.set('order_ref', ref);
+        if (method) qs.set('method', method);
+        const [r, p] = await Promise.all([
+          api('/admin/api/refunds' + (status ? '?status=' + encodeURIComponent(status) : '')),
+          api('/admin/api/payments?' + qs.toString()),
+        ]);
+        ledger.refunds = r.refunds || [];
+        ledger.payments = p.payments || [];
+        ledger.walletAvailable = Boolean(r.wallet_available);
+        setRefundBadge(Number(r.pending_count) || 0);
+        document.getElementById('refundSummary').textContent = r.pending_count
+          ? r.pending_count + ' pending · ' + rupees(r.pending_paise) + ' to refund'
+          : 'No pending refunds';
+        renderRefunds();
+        document.getElementById('paySummary').textContent =
+          (p.count || 0) + ' payment(s) · ' + rupees(p.total_paise || 0);
+        renderPayments();
+      }
+      function renderRefunds() {
+        const body = document.getElementById('refundsBody');
+        if (!body) return;
+        body.innerHTML = ledger.refunds.map((r) => {
+          const when = r.created_at ? new Date(r.created_at).toLocaleString() : '';
+          let detail = '';
+          if (r.status === 'completed') {
+            detail = payModeLabel(r.method) + (r.reference ? ' · ' + esc(r.reference) : '') +
+              (r.completed_at ? ' · ' + esc(new Date(r.completed_at).toLocaleString()) : '');
+          } else if (r.status === 'dismissed') {
+            detail = esc(r.notes || 'Dismissed');
+          }
+          const actions = r.status === 'pending'
+            ? (ledger.walletAvailable
+                ? '<button type="button" class="btn ghost teal" data-refund-wallet="' + r.id + '">Credit to Wallet</button>'
+                : '') +
+              '<button type="button" class="btn success" data-refund-manual="' + r.id + '">Mark Refunded (UPI/Cash)</button>' +
+              '<button type="button" class="btn ghost danger" data-refund-dismiss="' + r.id + '">Dismiss</button>'
+            : '—';
+          const tone = r.status === 'completed' ? 'paid' : r.status === 'dismissed' ? 'cancelled' : '';
+          return '<tr><td><strong>' + esc(r.order_ref) + '</strong><div class="sub">' + esc(when) + '</div></td>' +
+            '<td><strong>' + rupees(r.amount_paise) + '</strong></td>' +
+            '<td>' + esc(r.reason || '') + '</td>' +
+            '<td><span class="status ' + tone + '">' + esc(r.status) + '</span>' +
+            (detail ? '<div class="sub">' + detail + '</div>' : '') + '</td>' +
+            '<td><div class="actions">' + actions + '</div></td></tr>';
+        }).join('') || '<tr><td colspan="5" class="sub">No refunds</td></tr>';
+      }
+      function renderPayments() {
+        const body = document.getElementById('paymentsBody');
+        if (!body) return;
+        body.innerHTML = ledger.payments.map((p) =>
+          '<tr><td class="sub">' + esc(p.created_at ? new Date(p.created_at).toLocaleString() : '') + '</td>' +
+          '<td><strong>' + esc(p.order_ref) + '</strong></td>' +
+          '<td>' + rupees(p.amount_paise) + '</td>' +
+          '<td>' + esc(payModeLabel(p.method)) + '</td>' +
+          '<td class="sub">' + esc(paySourceLabel(p.source)) + '</td>' +
+          '<td class="sub">' + esc(p.reference || '—') + '</td>' +
+          '<td class="sub">' + esc(p.recorded_by || '—') + '</td></tr>',
+        ).join('') || '<tr><td colspan="7" class="sub">No payments recorded yet</td></tr>';
+      }
+      function openMarkPaidModal(ref) {
+        const o = (state.orders || []).find((x) => String(x.order_ref).toUpperCase() === String(ref).toUpperCase());
+        if (!o) {
+          showMsg('Order ' + ref + ' not loaded — refresh and try again');
+          return;
+        }
+        const openCod = Number(o.cod_due_paise) > 0 && !o.cash_confirmed_at;
+        ledger.markPaidRef = o.order_ref;
+        const amount = openCod ? Number(o.cod_due_paise) : Number(o.total_paise) || 0;
+        document.getElementById('markPaidTitle').textContent = openCod ? 'Money received (COD)' : 'Mark paid';
+        document.getElementById('markPaidSub').textContent =
+          o.order_ref + ' · total ' + rupees(o.total_paise) +
+          (openCod ? ' · COD due ' + rupees(o.cod_due_paise) : '') +
+          (o.customer_name ? ' · ' + o.customer_name : '');
+        document.getElementById('markPaidMethod').value = openCod ? 'cash' : 'upi';
+        document.getElementById('markPaidAmount').value = String(Math.round(amount) / 100);
+        document.getElementById('markPaidRef').value = '';
+        document.getElementById('markPaidNotes').value = '';
+        document.getElementById('markPaidNotify').checked = true;
+        document.getElementById('markPaidNotifyRow').style.display = openCod ? 'none' : 'flex';
+        const out = document.getElementById('markPaidOut');
+        out.textContent = '';
+        out.className = 'msg';
+        document.getElementById('markPaidModal').hidden = false;
+      }
+      async function submitMarkPaid() {
+        const ref = ledger.markPaidRef;
+        if (!ref) return;
+        const out = document.getElementById('markPaidOut');
+        const method = document.getElementById('markPaidMethod').value;
+        const amountR = Number(document.getElementById('markPaidAmount').value);
+        const reference = document.getElementById('markPaidRef').value.trim();
+        const notes = document.getElementById('markPaidNotes').value.trim();
+        const notify = document.getElementById('markPaidNotify').checked;
+        if (!Number.isFinite(amountR) || amountR < 0) {
+          out.className = 'msg err';
+          out.textContent = 'Enter a valid amount';
+          return;
+        }
+        if (method === 'upi' && !reference && !confirm('No UPI reference / UTR entered. Record payment anyway?')) return;
+        const btn = document.getElementById('markPaidSaveBtn');
+        btn.disabled = true;
+        try {
+          await api('/admin/api/orders/' + encodeURIComponent(ref) + '/mark-paid', {
+            method: 'POST',
+            body: JSON.stringify({ method, amount_rupees: amountR, reference, notes, notify }),
+          });
+          document.getElementById('markPaidModal').hidden = true;
+          showMsg('Payment recorded · ' + ref, true);
+          await refresh();
+        } catch (e) {
+          out.className = 'msg err';
+          out.textContent = e.message || 'Mark paid failed';
+        } finally {
+          btn.disabled = false;
+        }
+      }
+      async function refundAction(ev) {
+        const walletBtn = ev.target.closest('button[data-refund-wallet]');
+        const manualBtn = ev.target.closest('button[data-refund-manual]');
+        const dismissBtn = ev.target.closest('button[data-refund-dismiss]');
+        const btn = walletBtn || manualBtn || dismissBtn;
+        if (!btn) return;
+        const id = Number(btn.dataset.refundWallet || btn.dataset.refundManual || btn.dataset.refundDismiss);
+        const r = ledger.refunds.find((x) => x.id === id);
+        if (!r) return;
+        if (manualBtn) {
+          ledger.refundId = id;
+          document.getElementById('refundModalSub').textContent = r.order_ref + ' · ' + rupees(r.amount_paise) + (r.reason ? ' · ' + r.reason : '');
+          document.getElementById('refundMethod').value = 'upi';
+          document.getElementById('refundRef').value = '';
+          document.getElementById('refundNotes').value = '';
+          document.getElementById('refundOut').textContent = '';
+          document.getElementById('refundModal').hidden = false;
+          return;
+        }
+        let path;
+        let body;
+        if (walletBtn) {
+          if (!confirm('Credit ' + rupees(r.amount_paise) + ' to the customer wallet (ACR Credit) for ' + r.order_ref + '?\nThey can use it on their next order.')) return;
+          path = '/admin/api/refunds/' + id + '/complete';
+          body = { method: 'wallet' };
+        } else {
+          const reason = prompt('Dismiss refund for ' + r.order_ref + ' (' + rupees(r.amount_paise) + ')?\nReason:', '');
+          if (reason === null) return;
+          path = '/admin/api/refunds/' + id + '/dismiss';
+          body = { reason };
+        }
+        btn.disabled = true;
+        try {
+          const res = await api(path, { method: 'POST', body: JSON.stringify(body) });
+          showMsg(
+            walletBtn
+              ? 'Wallet credited · ' + r.order_ref + (res.wallet ? ' · balance ' + rupees(res.wallet.balance_paise) : '')
+              : 'Refund dismissed · ' + r.order_ref,
+            true,
+          );
+          await loadLedger();
+        } catch (e) {
+          showMsg(e.message || 'Refund update failed');
+        } finally {
+          btn.disabled = false;
+        }
+      }
+      async function submitManualRefund() {
+        const id = ledger.refundId;
+        if (!id) return;
+        const out = document.getElementById('refundOut');
+        const method = document.getElementById('refundMethod').value;
+        const reference = document.getElementById('refundRef').value.trim();
+        const notes = document.getElementById('refundNotes').value.trim();
+        if (method === 'upi' && !reference && !confirm('No UPI reference / UTR entered. Mark refunded anyway?')) return;
+        const btn = document.getElementById('refundSaveBtn');
+        btn.disabled = true;
+        try {
+          await api('/admin/api/refunds/' + id + '/complete', { method: 'POST', body: JSON.stringify({ method, reference, notes }) });
+          document.getElementById('refundModal').hidden = true;
+          showMsg('Refund marked done', true);
+          await loadLedger();
+        } catch (e) {
+          out.className = 'msg err';
+          out.textContent = e.message || 'Could not mark refunded';
+        } finally {
+          btn.disabled = false;
+        }
+      }
+      async function addManualRefund() {
+        const order_ref = document.getElementById('refundAddRef').value.trim();
+        const amount_rupees = Number(document.getElementById('refundAddAmt').value);
+        const reason = document.getElementById('refundAddReason').value.trim();
+        if (!order_ref || !(amount_rupees > 0)) {
+          showMsg('Enter order ref and a refund amount');
+          return;
+        }
+        try {
+          await api('/admin/api/refunds', { method: 'POST', body: JSON.stringify({ order_ref, amount_rupees, reason }) });
+          document.getElementById('refundAddRef').value = '';
+          document.getElementById('refundAddAmt').value = '';
+          document.getElementById('refundAddReason').value = '';
+          showMsg('Pending refund added · ' + order_ref, true);
+          await loadLedger();
+        } catch (e) {
+          showMsg(e.message || 'Could not add refund');
+        }
+      }
+      document.getElementById('refundsBody')?.addEventListener('click', refundAction);
+      document.getElementById('ledgerReloadBtn')?.addEventListener('click', () => loadLedger().catch((e) => showMsg(e.message)));
+      document.getElementById('refundFilter')?.addEventListener('change', () => loadLedger().catch((e) => showMsg(e.message)));
+      document.getElementById('payFilterBtn')?.addEventListener('click', () => loadLedger().catch((e) => showMsg(e.message)));
+      document.getElementById('refundAddBtn')?.addEventListener('click', addManualRefund);
+      document.getElementById('markPaidSaveBtn')?.addEventListener('click', submitMarkPaid);
+      document.getElementById('markPaidCancelBtn')?.addEventListener('click', () => { document.getElementById('markPaidModal').hidden = true; });
+      document.getElementById('refundSaveBtn')?.addEventListener('click', submitManualRefund);
+      document.getElementById('refundCancelBtn')?.addEventListener('click', () => { document.getElementById('refundModal').hidden = true; });
+
+      // ---------- Dashboard money summary (date-range filtered, SQL aggregates on the server) ----------
+      const FIN_KEY = 'acr_fin_range';
+      function finState() {
+        if (!state.fin) {
+          let saved = null;
+          try { saved = JSON.parse(sessionStorage.getItem(FIN_KEY) || 'null'); } catch { saved = null; }
+          state.fin = saved && saved.range ? saved : { range: 'today', from: '', to: '' };
+        }
+        return state.fin;
+      }
+      function finQuery() {
+        const f = finState();
+        if (f.range === 'custom') {
+          const p = new URLSearchParams();
+          if (f.from) p.set('from', f.from);
+          if (f.to) p.set('to', f.to);
+          return p.toString() ? '?' + p.toString() : '?range=today';
+        }
+        return '?range=' + encodeURIComponent(f.range || 'today');
+      }
+      function finCard(tone, label, value, note) {
+        return '<div class="fin-card ' + tone + '"><span class="fin-label">' + esc(label) + '</span>' +
+          '<span class="fin-value">' + esc(value) + '</span>' +
+          (note ? '<span class="fin-note">' + esc(note) + '</span>' : '') + '</div>';
+      }
+      function renderFinance() {
+        const grid = document.getElementById('finGrid');
+        if (!grid) return;
+        const f = finState();
+        document.querySelectorAll('[data-fin-range]').forEach((b) => b.classList.toggle('active', b.dataset.finRange === f.range));
+        const custom = document.getElementById('finCustom');
+        if (custom) custom.hidden = f.range !== 'custom';
+        const fromEl = document.getElementById('finFrom');
+        const toEl = document.getElementById('finTo');
+        if (fromEl && document.activeElement !== fromEl) fromEl.value = f.from || '';
+        if (toEl && document.activeElement !== toEl) toEl.value = f.to || '';
+        const fin = state.finance;
+        const meta = state.finRangeMeta || {};
+        const label = document.getElementById('finLabel');
+        if (label) label.textContent = fin && meta.label ? '· ' + meta.label + (meta.from ? ' (' + meta.from + (meta.to && meta.to !== meta.from ? ' → ' + meta.to : '') + ')' : '') : '';
+        if (!fin) {
+          grid.innerHTML = '<div class="sub">Money summary unavailable — tap Refresh.</div>';
+          document.getElementById('finCounts').innerHTML = '';
+          return;
+        }
+        const refundNote = fin.refunds_completed_paise > 0
+          ? 'Done: ' + rupees(fin.refunds_completed_wallet_paise) + ' wallet · ' + rupees(fin.refunds_completed_manual_paise) + ' UPI/cash'
+          : 'Nothing refunded yet';
+        grid.innerHTML = [
+          finCard('tone-green', 'Prepaid settled', rupees(fin.prepaid_settled_paise), 'Online / UPI received up front'),
+          finCard('tone-teal', 'COD collected', rupees(fin.cod_collected_paise), 'Cash / UPI collected at door'),
+          finCard('tone-orange', 'COD pending', rupees(fin.cod_pending_paise), fin.cod_pending_orders + ' order' + (fin.cod_pending_orders === 1 ? '' : 's') + ' still to collect'),
+          finCard('tone-blue', 'Produce sales', rupees(fin.produce_subtotal_paise), 'Billed, excl. delivery fees'),
+          finCard('tone-indigo', 'Delivery fees', rupees(fin.delivery_fees_paise), 'Billed on confirmed orders'),
+          finCard('tone-rose', 'Refunds', 'Pending ' + rupees(fin.refunds_pending_paise), fin.refunds_pending_count + ' pending · Completed ' + rupees(fin.refunds_completed_paise) + ' (' + fin.refunds_completed_count + ') — ' + refundNote),
+          finCard('tone-net', 'Net collected', rupees(fin.net_collected_paise), rupees(fin.total_collected_paise) + ' collected − ' + rupees(fin.refunds_completed_paise) + ' refunded'),
+        ].join('');
+        document.getElementById('finCounts').innerHTML =
+          '<span>Orders <b>' + fin.orders_total + '</b></span>' +
+          '<span>Active <b>' + fin.orders_active + '</b></span>' +
+          '<span>Delivered <b>' + fin.orders_delivered + '</b></span>' +
+          '<span>Awaiting payment <b>' + fin.orders_pending_payment + '</b></span>' +
+          '<span>Cancelled <b>' + fin.orders_cancelled + '</b></span>';
+      }
+      function applyOverviewFinance(overview) {
+        if (!overview) return;
+        state.finance = overview.finance || null;
+        state.finRangeMeta = overview.range || null;
+        renderFinance();
+      }
+      async function loadFinance() {
+        try {
+          applyOverviewFinance(await api('/admin/api/overview' + finQuery()));
+        } catch (e) {
+          const grid = document.getElementById('finGrid');
+          if (grid) grid.innerHTML = '<div class="sub">' + esc(e.message || 'Could not load money summary') + '</div>';
+        }
+      }
+      function setFinRange(range) {
+        const f = finState();
+        f.range = range;
+        try { sessionStorage.setItem(FIN_KEY, JSON.stringify(f)); } catch { /* private mode */ }
+        renderFinance();
+        if (range !== 'custom') loadFinance();
+      }
+      document.querySelectorAll('[data-fin-range]').forEach((b) => b.addEventListener('click', () => setFinRange(b.dataset.finRange)));
+      document.getElementById('finApply')?.addEventListener('click', () => {
+        const f = finState();
+        f.from = document.getElementById('finFrom').value || '';
+        f.to = document.getElementById('finTo').value || '';
+        if (!f.from && !f.to) { showMsg('Pick a From and/or To date'); return; }
+        try { sessionStorage.setItem(FIN_KEY, JSON.stringify(f)); } catch { /* private mode */ }
+        loadFinance();
+      });
+
+      // ---------- Rider daily cash settlement ----------
+      const settle = { date: '', riderId: null, data: null };
+      function istTodayStr() {
+        return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+      }
+      function settleHandoverRow(s) {
+        return '<div style="padding:0.3rem 0;border-bottom:1px solid var(--line)"><strong>' + esc(s.rider_name || s.rider_id) + '</strong> handed over <strong>' +
+          rupees(s.handed_over_paise) + '</strong> for ' + esc(s.service_date) +
+          ' <span class="sub">(confirmed ' + rupees(s.confirmed_paise) + ', ' +
+          (s.diff_paise === 0 ? 'settled in full' : s.diff_paise < 0 ? rupees(-s.diff_paise) + ' still pending' : rupees(s.diff_paise) + ' over') +
+          ')</span>' + (s.notes ? ' — ' + esc(s.notes) : '') +
+          ' <span class="sub">· ' + esc(s.created_at ? new Date(s.created_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : '') + ' IST</span></div>';
+      }
+      function renderSettlements() {
+        const d = settle.data;
+        const body = document.getElementById('settleBody');
+        if (!body) return;
+        if (!d) { body.innerHTML = '<tr><td colspan="8" class="sub">Could not load</td></tr>'; return; }
+        document.getElementById('settleLabel').textContent = '· ' + d.date;
+        body.innerHTML = (d.summary || []).map((r) => {
+          const mm = r.mismatch_count > 0
+            ? '<span class="cash-mismatch" title="' + esc(r.mismatch_orders.map((m) => m.order_ref + ': expected ' + rupees(m.expected_paise) + ', collected ' + rupees(m.collected_paise)).join('\n')) + '">⚠️ ' + r.mismatch_count + ' order' + (r.mismatch_count === 1 ? '' : 's') + '</span>' +
+              '<div class="sub">' + esc(r.mismatch_orders.map((m) => m.order_ref + ' ' + (m.diff_paise < 0 ? '−' : '+') + rupees(Math.abs(m.diff_paise))).join(', ')) + '</div>'
+            : '<span class="sub">None</span>';
+          const pend = r.pending_paise;
+          const pendCell = pend > 0 ? '<strong style="color:#b45309">' + rupees(pend) + '</strong>'
+            : pend < 0 ? '<span class="sub">Over by ' + rupees(-pend) + '</span>' : '<span style="color:#1a7f4a">✓ Settled</span>';
+          return '<tr><td><strong>' + esc(r.rider_name || r.rider_id) + '</strong></td>' +
+            '<td>' + r.cod_orders + '</td>' +
+            '<td>' + rupees(r.expected_paise) + (r.awaiting_confirm_paise > 0 ? '<div class="sub">' + rupees(r.awaiting_confirm_paise) + ' not confirmed yet</div>' : '') + '</td>' +
+            '<td>' + rupees(r.confirmed_paise) + '</td><td>' + mm + '</td>' +
+            '<td>' + rupees(r.handed_over_paise) + '</td><td>' + pendCell + '</td>' +
+            '<td><button type="button" class="btn ghost teal" data-handover="' + esc(r.rider_id) + '">Record handover</button></td></tr>';
+        }).join('') || '<tr><td colspan="8" class="sub">No rider COD orders for this day</td></tr>';
+        const t = d.totals || {};
+        document.getElementById('settleTotals').innerHTML =
+          '<span>Riders <b>' + (t.riders || 0) + '</b></span><span>COD orders <b>' + (t.cod_orders || 0) + '</b></span>' +
+          '<span>Expected <b>' + rupees(t.expected_paise) + '</b></span><span>Confirmed <b>' + rupees(t.confirmed_paise) + '</b></span>' +
+          '<span>Handed over <b>' + rupees(t.handed_over_paise) + '</b></span><span>Pending <b>' + rupees(t.pending_paise) + '</b></span>' +
+          '<span>Mismatches <b>' + (t.mismatch_count || 0) + '</b></span>';
+        document.getElementById('settleDayList').innerHTML = (d.settlements || []).map(settleHandoverRow).join('') || 'No handovers recorded for this day yet.';
+        document.getElementById('settleRecentList').innerHTML = (d.recent || []).map(settleHandoverRow).join('') || 'No handovers recorded yet.';
+      }
+      async function loadSettlements() {
+        const input = document.getElementById('settleDate');
+        if (!input) return;
+        if (!input.value) input.value = istTodayStr();
+        settle.date = input.value;
+        try {
+          settle.data = await api('/admin/api/riders/settlements?date=' + encodeURIComponent(settle.date));
+        } catch (e) {
+          settle.data = null;
+          const m = document.getElementById('settleMsg');
+          if (m) { m.className = 'msg err'; m.textContent = e.message || 'Could not load rider cash sheet'; }
+        }
+        renderSettlements();
+      }
+      function openHandoverModal(riderId) {
+        const r = ((settle.data && settle.data.summary) || []).find((x) => x.rider_id === riderId);
+        if (!r) return;
+        settle.riderId = riderId;
+        document.getElementById('handoverSub').textContent =
+          (r.rider_name || r.rider_id) + ' · ' + settle.data.date + ' · confirmed ' + rupees(r.confirmed_paise) + ' · handed over so far ' + rupees(r.handed_over_paise);
+        document.getElementById('handoverAmount').value = String(Math.max(0, r.pending_paise) / 100);
+        document.getElementById('handoverNotes').value = '';
+        const out = document.getElementById('handoverOut');
+        out.textContent = ''; out.className = 'msg';
+        document.getElementById('handoverModal').hidden = false;
+        document.getElementById('handoverAmount').focus();
+      }
+      async function submitHandover() {
+        const out = document.getElementById('handoverOut');
+        const rupeesVal = Number(document.getElementById('handoverAmount').value);
+        if (!Number.isFinite(rupeesVal) || rupeesVal < 0) { out.className = 'msg err'; out.textContent = 'Enter a valid amount (0 or more)'; return; }
+        const btn = document.getElementById('handoverSaveBtn');
+        btn.disabled = true;
+        try {
+          const data = await api('/admin/api/riders/settlements', {
+            method: 'POST',
+            body: JSON.stringify({
+              rider_id: settle.riderId, date: settle.date,
+              handed_over_paise: Math.round(rupeesVal * 100),
+              notes: document.getElementById('handoverNotes').value.trim() || undefined,
+            }),
+          });
+          document.getElementById('handoverModal').hidden = true;
+          showMsg('Handover recorded', true);
+          await loadSettlements();
+        } catch (e) {
+          out.className = 'msg err'; out.textContent = e.message || 'Could not save handover';
+        } finally { btn.disabled = false; }
+      }
+      document.getElementById('settleDate')?.addEventListener('change', loadSettlements);
+      document.getElementById('settleReload')?.addEventListener('click', loadSettlements);
+      document.getElementById('settleToday')?.addEventListener('click', () => { document.getElementById('settleDate').value = istTodayStr(); loadSettlements(); });
+      document.getElementById('settleBody')?.addEventListener('click', (ev) => {
+        const b = ev.target.closest('[data-handover]');
+        if (b) openHandoverModal(b.dataset.handover);
+      });
+      document.getElementById('handoverCancelBtn')?.addEventListener('click', () => { document.getElementById('handoverModal').hidden = true; });
+      document.getElementById('handoverSaveBtn')?.addEventListener('click', submitHandover);
+
+      // ---------- Item 3.3: packing sheet ----------
+      const pack = { data: null };
+      function packQty(q, unit) {
+        const v = Math.round(Number(q) * 1000) / 1000;
+        return String(v) + (unit === 'kg' ? ' kg' : ' pcs');
+      }
+      function packSheetHtml(d, forPrint) {
+        if (!d) return '';
+        const hd = '<h2 style="margin:0 0 0.25rem">ACR Fresh — Packing sheet</h2><div style="margin-bottom:0.5rem"><strong>' + esc(d.date) + '</strong> · ' + esc(d.slot_label) +
+          ' · ' + d.totals.orders + ' order(s) · statuses: ' + esc(d.statuses.join(', ')) + (d.totals.weighed_orders ? ' · ⚖️ final weights on ' + d.totals.weighed_orders : '') + '</div>';
+        const items = '<h3 style="margin:0.6rem 0 0.25rem">To pick</h3><table class="pk"><thead><tr><th>Item</th><th>To pick</th><th>Ordered</th><th>Packs</th><th>Orders</th></tr></thead><tbody>' +
+          (d.items.map((it) => '<tr><td><strong>' + esc(it.name) + '</strong> <span class="mono sub">' + esc(it.code) + '</span></td><td><strong>' + esc(packQty(it.pick_qty, it.unit)) + '</strong>' +
+            (it.weighed_lines ? ' <span title="final weights entered">⚖️</span>' : '') + '</td><td>' + (it.changed_by_weights ? esc(packQty(it.ordered_qty, it.unit)) : '') + '</td><td>' +
+            esc(it.packs.map((p) => p.count + ' × ' + p.label).join(', ')) + '</td><td>' + it.orders + '</td></tr>').join('') ||
+            '<tr><td colspan="5" class="sub">No orders for this date / slot</td></tr>') + '</tbody></table>';
+        const groups = d.localities.map((g) =>
+          '<h3 style="margin:0.8rem 0 0.25rem">📍 ' + esc(g.locality) + ' <span class="sub">(' + g.order_count + ' order' + (g.order_count === 1 ? '' : 's') + ')</span></h3>' +
+          '<table class="pk"><thead><tr><th>Order</th><th>Slot</th><th>Customer / address</th><th>Items</th><th>Collect</th></tr></thead><tbody>' +
+          g.orders.map((o) => '<tr><td><strong>' + esc(o.order_ref) + '</strong><div class="sub">' + esc(o.status) + '</div></td><td>' + esc(o.slot_label) + '</td><td>' + esc(o.customer_name) + ' · ' + esc(o.phone) +
+            '<div class="sub">' + esc(o.address) + '</div></td><td>' + o.lines.map((l) => esc(l.name) + ': ' + (l.weighed ? '<strong>' + esc(packQty(l.pick, l.unit)) + '</strong> ⚖️ (ordered ' + esc(packQty(l.ordered, l.unit)) + ')' : esc(l.pack))).join('<br>') +
+            '</td><td>' + (o.cod_due_paise ? 'COD ' + rupees(o.cod_due_paise) : (o.status === 'pending_payment' ? 'UNPAID ' + rupees(o.total_paise) : 'Paid')) + '</td></tr>').join('') + '</tbody></table>').join('');
+        return hd + items + (groups || '') ;
+      }
+      function renderPack() {
+        const d = pack.data;
+        document.getElementById('packSheetOut').innerHTML = d ? '<div class="pk-wrap">' + packSheetHtml(d) + '</div>' : '';
+        const sel = document.getElementById('packSlot');
+        if (d && sel) {
+          const cur = String(d.slot);
+          sel.innerHTML = '<option value="all">All slots (' + d.slots.reduce((s, x) => s + x.orders, 0) + ')</option>' +
+            d.slots.filter((s) => s.hour != null).map((s) => '<option value="' + s.hour + '">' + esc(s.label) + ' (' + s.orders + ')</option>').join('');
+          sel.value = cur;
+        }
+      }
+      async function loadPack() {
+        const dateEl = document.getElementById('packDate');
+        if (!dateEl.value) dateEl.value = istTodayStr();
+        const st = ['paid', 'preparing'];
+        if (document.getElementById('packUnpaid').checked) st.push('pending_payment');
+        if (document.getElementById('packOut').checked) st.push('out_for_delivery');
+        const msg = document.getElementById('packMsg');
+        msg.textContent = 'Loading…';
+        try {
+          pack.data = await api('/admin/api/packing-sheet?date=' + encodeURIComponent(dateEl.value) + '&slot=' + encodeURIComponent(document.getElementById('packSlot').value || 'all') + '&statuses=' + encodeURIComponent(st.join(',')));
+          msg.textContent = '';
+        } catch (e) {
+          pack.data = null;
+          msg.textContent = e.message || 'Could not load packing sheet';
+        }
+        renderPack();
+      }
+      function printPack() {
+        if (!pack.data) { document.getElementById('packMsg').textContent = 'Show the sheet first'; return; }
+        const w = window.open('', '_blank');
+        if (!w) { document.getElementById('packMsg').textContent = 'Allow pop-ups to print'; return; }
+        w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>Packing sheet ' + esc(pack.data.date) + '</title><style>' +
+          'body{font:13px/1.35 system-ui,Arial,sans-serif;margin:14px;color:#111}table{border-collapse:collapse;width:100%;margin-bottom:6px}' +
+          'th,td{border:1px solid #888;padding:4px 6px;text-align:left;vertical-align:top}th{background:#eee}.sub{color:#555;font-size:11px}.mono{font-family:monospace}' +
+          'h3{page-break-after:avoid}tr{page-break-inside:avoid}@media print{body{margin:6mm}}</style></head><body>' + packSheetHtml(pack.data, true) + '</body></html>');
+        w.document.close();
+        w.focus();
+        setTimeout(() => { try { w.print(); } catch { /* ignore */ } }, 300);
+      }
+      document.getElementById('packLoad')?.addEventListener('click', loadPack);
+      document.getElementById('packDate')?.addEventListener('change', () => { document.getElementById('packSlot').value = 'all'; loadPack(); });
+      document.getElementById('packSlot')?.addEventListener('change', loadPack);
+      document.getElementById('packUnpaid')?.addEventListener('change', loadPack);
+      document.getElementById('packOut')?.addEventListener('change', loadPack);
+      document.getElementById('packPrint')?.addEventListener('click', printPack);
+
+      // ---------- Item 3.2: stock per item + final weights ----------
+      function stockLabel(d) {
+        if (d.stock_qty == null || d.stock_qty === '') return '<span class="sub">Unlimited</span>';
+        const q = Number(d.stock_qty);
+        const u = d.unit === 'kg' ? 'kg' : d.unit === 'pc' ? 'pcs' : (d.unit || 'units');
+        if (!(q > 0)) return '<span style="color:#b91c1c;font-weight:700">Sold out</span>';
+        return '<span style="color:#1a7f4a;font-weight:700">' + esc(String(Math.round(q * 1000) / 1000)) + ' ' + esc(u) + ' left</span>';
+      }
+      function stockCell(d) {
+        const v = d.stock_qty == null || d.stock_qty === '' ? '' : String(Math.round(Number(d.stock_qty) * 1000) / 1000);
+        return '<div style="display:flex;gap:0.3rem;align-items:center;flex-wrap:wrap;margin-top:0.3rem">' +
+          '<input class="stock-in" data-stock-code="' + esc(d.code) + '" type="number" min="0" step="' + (d.unit === 'kg' ? '0.5' : '1') + '" inputmode="decimal" value="' + esc(v) + '" placeholder="Stock (blank = unlimited)" style="width:6.5rem;padding:0.25rem 0.4rem" title="Stock in ' + (d.unit === 'kg' ? 'kg' : 'pcs / bunch / pack') + ' — blank = unlimited" />' +
+          '<button type="button" class="btn ghost" data-save-stock="' + esc(d.code) + '">Set stock</button>' +
+          '<span data-stock-for="' + esc(d.code) + '">' + stockLabel(d) + '</span></div>';
+      }
+      document.addEventListener('click', async (ev) => {
+        const b = ev.target.closest && ev.target.closest('[data-save-stock]');
+        if (!b) return;
+        const code = b.dataset.saveStock;
+        const inp = b.parentElement.querySelector('.stock-in');
+        const raw = (inp?.value || '').trim();
+        const val = raw === '' ? null : Number(raw);
+        if (val != null && (!Number.isFinite(val) || val < 0)) { showMsg('Stock must be 0 or more, or blank for unlimited'); return; }
+        b.disabled = true;
+        try {
+          const data = await api('/admin/api/dishes/' + encodeURIComponent(code) + '/stock', { method: 'PUT', body: JSON.stringify({ stock_qty: val }) });
+          const d = (state.dishes || []).find((x) => x.code === code);
+          if (d) d.stock_qty = data.dish ? data.dish.stock_qty : val;
+          document.querySelectorAll('[data-stock-for="' + code + '"]').forEach((el) => { el.innerHTML = stockLabel(d || { stock_qty: val }); });
+          showMsg(val == null ? code + ': unlimited stock' : 'Stock set for ' + code, true);
+        } catch (e) {
+          showMsg(e.message || 'Could not save stock');
+        } finally { b.disabled = false; }
+      });
+
+      function orderWeightBadgeHtml(o) {
+        if (!o || o.weight_adjusted_at == null) return '';
+        const adj = Number(o.weight_adjustment_paise) || 0;
+        const extra = Number(o.weight_wallet_credited_paise) > 0 ? ' · wallet +' + rupees(o.weight_wallet_credited_paise)
+          : Number(o.weight_absorbed_paise) > 0 ? ' · absorbed ' + rupees(o.weight_absorbed_paise) : '';
+        return '<span class="loc-tag" style="background:#fef3c7;border-color:#fcd34d;color:#78350f" title="Final weights by ' + esc(o.weight_adjusted_by || 'admin') + '">⚖️ Final weight: ' + (adj < 0 ? '−' : '+') + rupees(Math.abs(adj)) + esc(extra) + '</span>';
+      }
+      const weights = { data: null };
+      const WEIGHT_RULES = {
+        cod: 'COD order — the COD amount and bill total move up or down with the weight.',
+        unpaid: 'Unpaid order — the bill total moves up or down with the weight.',
+        prepaid: 'Prepaid order — underweight is auto-credited to the customer wallet; overweight is not charged (absorbed).',
+      };
+      function weightsPreview() {
+        const d = weights.data;
+        if (!d) return;
+        let orig = 0, fin = 0;
+        d.lines.forEach((l) => {
+          const inp = document.querySelector('[data-weigh-idx="' + l.index + '"]');
+          const raw = inp ? inp.value.trim() : '';
+          const w = raw === '' ? l.ordered : Number(raw);
+          const f = l.ordered > 0 && Number.isFinite(w) ? Math.round((l.original_line_paise * w) / l.ordered) : l.original_line_paise;
+          orig += l.original_line_paise; fin += f;
+          const cell = document.querySelector('[data-weigh-final="' + l.index + '"]');
+          if (cell) cell.textContent = rupees(f);
+        });
+        const adj = fin - orig;
+        let what = '';
+        if (d.mode === 'prepaid') what = adj < 0 ? ' → wallet credit ' + rupees(-adj) + ' (only the change vs earlier credits is posted)' : adj > 0 ? ' → absorbed, customer not charged' : '';
+        else what = ' → bill total ' + rupees(Math.max(0, d.base_total_paise + adj));
+        document.getElementById('weightsSummary').textContent = 'Weight adjustment: ' + (adj < 0 ? '−' : '+') + rupees(Math.abs(adj)) + what;
+      }
+      async function openWeights(ref) {
+        const modal = document.getElementById('weightsModal');
+        const msg = document.getElementById('weightsMsg');
+        msg.textContent = ''; msg.className = 'msg';
+        document.getElementById('weightsTitle').textContent = '⚖️ Final weights · ' + ref;
+        document.getElementById('weightsBody').innerHTML = '<tr><td colspan="5" class="sub">Loading…</td></tr>';
+        document.getElementById('weightsSummary').textContent = '';
+        modal.hidden = false;
+        try {
+          weights.data = await api('/admin/api/orders/' + encodeURIComponent(ref) + '/final-weights');
+        } catch (e) {
+          msg.className = 'msg err'; msg.textContent = e.message || 'Could not load order';
+          return;
+        }
+        const d = weights.data;
+        document.getElementById('weightsRule').textContent = (WEIGHT_RULES[d.mode] || '') + (d.weight_adjusted_at ? ' Last saved ' + new Date(d.weight_adjusted_at).toLocaleString() + ' by ' + (d.weight_adjusted_by || 'admin') + '.' : '');
+        document.getElementById('weightsBody').innerHTML = d.lines.map((l) =>
+          '<tr><td>' + esc(l.name || l.code) + ' <span class="sub mono">' + esc(l.code) + '</span></td>' +
+          '<td>' + esc(String(l.ordered)) + ' ' + (l.unit === 'kg' ? 'kg' : 'pcs') + '</td>' +
+          '<td><input type="number" min="0" step="' + (l.unit === 'kg' ? '0.005' : '1') + '" inputmode="decimal" data-weigh-idx="' + l.index + '" value="' + (l.weighed != null ? esc(String(l.weighed)) : '') + '" placeholder="' + esc(String(l.ordered)) + '" style="width:6rem;padding:0.25rem 0.4rem" ' + (d.editable ? '' : 'disabled') + ' /> ' + (l.unit === 'kg' ? 'kg' : 'pcs') + '</td>' +
+          '<td>' + rupees(l.original_line_paise) + '</td><td data-weigh-final="' + l.index + '">' + rupees(l.final_line_paise != null ? l.final_line_paise : l.original_line_paise) + '</td></tr>',
+        ).join('');
+        document.getElementById('weightsSaveBtn').disabled = !d.editable;
+        document.querySelectorAll('[data-weigh-idx]').forEach((i) => i.addEventListener('input', weightsPreview));
+        weightsPreview();
+      }
+      document.getElementById('weightsCloseBtn')?.addEventListener('click', () => { document.getElementById('weightsModal').hidden = true; });
+      document.getElementById('weightsSaveBtn')?.addEventListener('click', async () => {
+        const d = weights.data;
+        if (!d) return;
+        const msg = document.getElementById('weightsMsg');
+        const lines = d.lines.map((l) => {
+          const raw = (document.querySelector('[data-weigh-idx="' + l.index + '"]')?.value || '').trim();
+          return raw === '' ? null : { index: l.index, weighed_qty: Number(raw) };
+        }).filter(Boolean);
+        if (!lines.length) { msg.className = 'msg err'; msg.textContent = 'Enter at least one weighed quantity'; return; }
+        const btn = document.getElementById('weightsSaveBtn');
+        btn.disabled = true;
+        try {
+          const r = await api('/admin/api/orders/' + encodeURIComponent(d.order_ref) + '/final-weights', { method: 'POST', body: JSON.stringify({ lines, note: document.getElementById('weightsNote').value }) });
+          let t = 'Saved · adjustment ' + (r.adjustment_paise < 0 ? '−' : '+') + rupees(Math.abs(r.adjustment_paise));
+          if (r.mode !== 'prepaid') t += ' · total now ' + rupees(r.total_paise) + (r.cod_due_paise != null ? ' · COD due ' + rupees(r.cod_due_paise) : '');
+          else if (r.wallet_delta_paise) t += ' · wallet ' + (r.wallet_delta_paise > 0 ? '+' : '−') + rupees(Math.abs(r.wallet_delta_paise));
+          else if (r.absorbed_paise) t += ' · absorbed ' + rupees(r.absorbed_paise);
+          if (r.note) t += ' · ' + r.note;
+          msg.className = 'msg ok'; msg.textContent = t;
+          showMsg(d.order_ref + ': ' + t, true);
+          try { await refresh(); } catch { /* ignore */ }
+          await openWeights(d.order_ref);
+          document.getElementById('weightsMsg').className = 'msg ok';
+          document.getElementById('weightsMsg').textContent = t;
+        } catch (e) {
+          msg.className = 'msg err'; msg.textContent = e.message || 'Could not save final weights';
+        } finally { btn.disabled = !(weights.data && weights.data.editable); }
+      });
+      document.addEventListener('click', (ev) => {
+        const b = ev.target.closest && ev.target.closest('[data-weights-ref]');
+        if (!b) return;
+        ev.preventDefault();
+        openWeights(b.dataset.weightsRef);
+      });
+
+      // ---------- Item 2.4: daily close, exports, customer ledger, menu purchase cost ----------
+      const dc = { data: null };
+      function istShift(iso, days) {
+        const d = new Date(iso + 'T00:00:00Z');
+        d.setUTCDate(d.getUTCDate() + days);
+        return d.toISOString().slice(0, 10);
+      }
+      function pctText(p) { return p == null ? '—' : p + '%'; }
+      function renderDailyClose() {
+        const d = dc.data;
+        const grid = document.getElementById('dcCards');
+        if (!grid) return;
+        if (!d) { grid.innerHTML = '<div class="sub">Could not load</div>'; return; }
+        document.getElementById('dcLabel').textContent = '· ' + d.date + ' (IST)';
+        const m = d.payments.by_mode_paise;
+        const r = d.rider_cash;
+        const f = d.refunds;
+        const g = d.margins;
+        grid.innerHTML = [
+          finCard('tone-blue', 'Orders', String(d.orders.total), d.orders.delivered + ' delivered · ' + d.orders.active + ' active · ' + d.orders.cancelled + ' cancelled · ' + d.orders.awaiting_payment + ' awaiting payment'),
+          finCard('tone-blue', 'Produce sales', rupees(d.sales.produce_paise), 'Delivery fees ' + rupees(d.sales.delivery_fees_paise) + ' · wallet used ' + rupees(d.sales.wallet_used_paise)),
+          finCard('tone-indigo', 'Total order value', rupees(d.sales.total_order_value_paise), 'Confirmed orders (billed)'),
+          finCard('tone-green', 'Payments in', rupees(d.payments.ledger_total_paise), 'Razorpay ' + rupees(m.razorpay) + ' · UPI ' + rupees(m.upi) + ' · Cash ' + rupees(m.cash) + (m.other ? ' · Other ' + rupees(m.other) : '')),
+          finCard('tone-green', 'Prepaid settled', rupees(d.payments.prepaid_settled_paise), 'Online / UPI up front'),
+          finCard('tone-teal', 'COD collected', rupees(d.payments.cod_collected_paise), 'Admin cash Mark Paid ' + rupees(d.payments.admin_cash_mark_paid_paise)),
+          finCard('tone-orange', 'COD pending', rupees(d.payments.cod_pending_paise), d.payments.cod_pending_orders + ' order(s) to collect'),
+          finCard(r.mismatch_count ? 'tone-rose' : 'tone-teal', 'Rider cash', 'Handed ' + rupees(r.handed_over_paise), 'Expected ' + rupees(r.expected_paise) + ' · confirmed ' + rupees(r.confirmed_paise) + ' · pending ' + rupees(r.pending_paise) + (r.mismatch_count ? ' · ⚠️ ' + r.mismatch_count + ' mismatch (' + rupees(r.mismatch_diff_paise) + ')' : '')),
+          finCard('tone-rose', 'Refunds', 'Pending ' + rupees(f.pending_today_paise), f.pending_today_count + ' raised today pending · refunded UPI ' + rupees(f.refunded_upi_paise) + ', cash ' + rupees(f.refunded_cash_paise) + ' · wallet credited ' + rupees(f.wallet_credited_paise) + ' · all open ' + rupees(f.pending_all_paise)),
+          ...(d.weights && d.weights.orders_adjusted ? [finCard('tone-amber', 'Final weights', (d.weights.net_adjustment_paise < 0 ? '−' : '+') + rupees(Math.abs(d.weights.net_adjustment_paise)), d.weights.orders_adjusted + ' order(s) · COD/unpaid bills ' + (d.weights.billed_adjustment_paise < 0 ? '−' : '+') + rupees(Math.abs(d.weights.billed_adjustment_paise)) + ' · wallet credited ' + rupees(d.weights.wallet_credited_paise) + ' · absorbed ' + rupees(d.weights.absorbed_paise))] : []),
+          finCard('tone-net', 'Net collected', rupees(d.net_collected_paise), 'Prepaid + COD collected − UPI/cash refunds'),
+          finCard('tone-net', 'Net cash in hand', rupees(d.net_cash_in_hand_paise), 'Rider handovers + admin cash − cash refunds'),
+          finCard('tone-indigo', 'Gross margin', g.costed_items ? rupees(g.gross_margin_paise) : '—', g.costed_items ? pctText(g.gross_margin_pct) + ' on ' + rupees(g.costed_sales_paise) + ' costed sales · ' + g.uncosted_items + ' line(s) without cost' : 'Set purchase costs in Menu to see margins'),
+        ].join('');
+        document.getElementById('dcItemsBody').innerHTML = (g.items || []).map((it) =>
+          '<tr><td>' + esc(it.name) + ' <span class="sub mono">' + esc(it.code) + '</span></td><td>' + (it.kg ? it.kg + ' kg' : it.qty) + '</td><td>' + rupees(it.sales_paise) +
+          '</td><td>' + (it.cost_paise == null ? '<span class="sub">no cost</span>' : rupees(it.cost_paise) + (it.coverage === 'partial' ? ' <span class="sub">(part)</span>' : '')) +
+          '</td><td>' + (it.margin_paise == null ? '—' : rupees(it.margin_paise)) + '</td><td>' + pctText(it.margin_pct) + '</td></tr>',
+        ).join('') || '<tr><td colspan="6" class="sub">No confirmed orders this day</td></tr>';
+        document.getElementById('dcBasis').textContent = d.basis || '';
+      }
+      // ---------- Item 4.3: unpaid online orders + manual reminder ----------
+      function unpaidIst(iso) {
+        if (!iso) return '';
+        try { return new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }); } catch { return String(iso); }
+      }
+      async function unpaidLoad() {
+        const body = document.getElementById('unpaidBody');
+        if (!body) return;
+        try {
+          const data = await api('/admin/api/unpaid-orders');
+          const rows = data.orders || [];
+          document.getElementById('unpaidCount').textContent = '(' + rows.length + ')';
+          body.innerHTML = rows.length ? rows.map((o) => {
+            const ref = esc(o.order_ref);
+            const btn = o.can_remind
+              ? '<button type="button" class="fin-btn" data-remind="' + ref + '">Send reminder</button>'
+              : '<button type="button" class="fin-btn" disabled title="' + esc(o.blocked_reason || '') + '">Send reminder</button><div class="sub">' + esc(o.blocked_reason || '') + '</div>';
+            return '<tr><td><strong>' + ref + '</strong>' + (o.pay_url ? '<div><a href="' + esc(o.pay_url) + '" target="_blank" rel="noopener">pay link</a></div>' : '') + '</td>' +
+              '<td>' + esc(o.customer_name || '—') + '</td><td>' + esc(o.phone_masked) + '</td><td>' + rupees(o.total_paise) + '</td>' +
+              '<td>' + esc(o.age_label) + '</td><td>' + esc(o.service_date) + '<div class="sub">' + esc(o.slot_label) + '</div></td>' +
+              '<td>' + (o.reminder_sent_at ? esc(unpaidIst(o.reminder_sent_at)) + ' <span class="sub">(' + o.reminder_count + ')</span>' : '<span class="sub">never</span>') + '</td>' +
+              '<td>' + btn + '<div style="margin-top:0.25rem"><button type="button" class="fin-btn" data-unpaid-open="' + ref + '">Open order</button> <button type="button" class="fin-btn" data-unpaid-cancel="' + ref + '">Cancel…</button></div></td></tr>';
+          }).join('') : '<tr><td colspan="8" class="sub">No unpaid online orders 🎉</td></tr>';
+          body.querySelectorAll('[data-remind]').forEach((b) => b.addEventListener('click', () => unpaidRemind(b.getAttribute('data-remind'), b)));
+          body.querySelectorAll('[data-unpaid-open]').forEach((b) => b.addEventListener('click', () => { showTab('orders'); }));
+          body.querySelectorAll('[data-unpaid-cancel]').forEach((b) => b.addEventListener('click', () => unpaidCancel(b.getAttribute('data-unpaid-cancel'))));
+        } catch (e) {
+          body.innerHTML = '<tr><td colspan="8" class="sub">' + esc(e.message || 'Could not load') + '</td></tr>';
+        }
+      }
+      async function unpaidRemind(ref, btn) {
+        if (!confirm('Send ONE WhatsApp payment reminder for ' + ref + ' to the customer?')) return;
+        const msg = document.getElementById('unpaidMsg');
+        btn.disabled = true;
+        try {
+          const r = await api('/admin/api/orders/' + encodeURIComponent(ref) + '/payment-reminder', { method: 'POST', body: JSON.stringify({ confirm: true }) });
+          msg.textContent = 'Reminder sent for ' + ref + ' (' + r.reminder_count + ' total).';
+        } catch (e) {
+          msg.textContent = e.message || 'Could not send reminder';
+        }
+        unpaidLoad();
+      }
+      async function unpaidCancel(ref) {
+        if (!confirm('Cancel order ' + ref + '? Stock is released. The customer is not messaged.')) return;
+        const msg = document.getElementById('unpaidMsg');
+        try {
+          await api('/admin/api/orders/' + encodeURIComponent(ref) + '/status', { method: 'POST', body: JSON.stringify({ status: 'cancelled', notify: false }) });
+          msg.textContent = 'Cancelled ' + ref;
+        } catch (e) {
+          msg.textContent = e.message || 'Could not cancel';
+        }
+        unpaidLoad();
+      }
+      document.getElementById('unpaidReload')?.addEventListener('click', unpaidLoad);
+
+      async function dcLoad() {
+        const input = document.getElementById('dcDate');
+        if (!input) return;
+        if (!input.value) input.value = istTodayStr();
+        try {
+          dc.data = await api('/admin/api/reports/daily-close?date=' + encodeURIComponent(input.value));
+          document.getElementById('dcMsg').textContent = '';
+        } catch (e) {
+          dc.data = null;
+          const m = document.getElementById('dcMsg'); m.className = 'msg err'; m.textContent = e.message || 'Daily close failed';
+        }
+        renderDailyClose();
+      }
+      async function dcCopy() {
+        const text = dc.data && dc.data.summary_text;
+        const m = document.getElementById('dcMsg');
+        if (!text) { m.className = 'msg err'; m.textContent = 'Load a day first'; return; }
+        try {
+          await navigator.clipboard.writeText(text);
+        } catch {
+          const ta = document.createElement('textarea');
+          ta.value = text; document.body.appendChild(ta); ta.select();
+          try { document.execCommand('copy'); } catch { /* ignore */ }
+          ta.remove();
+        }
+        m.className = 'msg ok'; m.textContent = 'Summary copied — paste into WhatsApp or your accounts sheet.';
+      }
+      document.getElementById('dcDate')?.addEventListener('change', dcLoad);
+      document.getElementById('dcReload')?.addEventListener('click', dcLoad);
+      document.getElementById('dcToday')?.addEventListener('click', () => { document.getElementById('dcDate').value = istTodayStr(); dcLoad(); });
+      document.getElementById('dcYesterday')?.addEventListener('click', () => { document.getElementById('dcDate').value = istShift(istTodayStr(), -1); dcLoad(); });
+      document.getElementById('dcCopy')?.addEventListener('click', dcCopy);
+
+      function expPreset(kind) {
+        const today = istTodayStr();
+        let from = today, to = today;
+        if (kind === 'month') from = today.slice(0, 8) + '01';
+        if (kind === 'lastmonth') {
+          to = istShift(today.slice(0, 8) + '01', -1);
+          from = to.slice(0, 8) + '01';
+        }
+        document.getElementById('expFrom').value = from;
+        document.getElementById('expTo').value = to;
+      }
+      document.querySelectorAll('[data-exp-preset]').forEach((b) => b.addEventListener('click', () => expPreset(b.dataset.expPreset)));
+      document.querySelectorAll('[data-export]').forEach((b) => b.addEventListener('click', async () => {
+        const msg = document.getElementById('exportMsg');
+        if (!document.getElementById('expFrom').value) expPreset('today');
+        const from = document.getElementById('expFrom').value;
+        const to = document.getElementById('expTo').value || from;
+        const kind = b.dataset.export;
+        b.disabled = true;
+        try {
+          await downloadAuthed('/admin/api/exports/' + kind + '?from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to), 'acr-fresh-' + kind + '.csv');
+          msg.className = 'msg ok'; msg.textContent = 'Downloaded ' + kind + ' (' + from + ' to ' + to + ')';
+        } catch (e) {
+          msg.className = 'msg err'; msg.textContent = e.message || 'Export failed';
+        } finally { b.disabled = false; }
+      }));
+
+      // Customer ledger
+      function ledgerTable(head, rows) {
+        return '<div class="table-wrap"><table><thead><tr>' + head.map((h) => '<th>' + esc(h) + '</th>').join('') + '</tr></thead><tbody>' +
+          (rows.length ? rows.join('') : '<tr><td colspan="' + head.length + '" class="sub">None</td></tr>') + '</tbody></table></div>';
+      }
+      const PAY_STATUS_LABEL = { paid: 'Paid', cod_pending: 'COD pending', cod_collected: 'COD collected', unpaid: 'Unpaid', cancelled: 'Cancelled', unrecorded: 'Not recorded' };
+      async function openLedger(phone) {
+        const modal = document.getElementById('ledgerModal');
+        const body = document.getElementById('ledgerBody');
+        document.getElementById('ledgerTitle').textContent = 'Customer ledger · ' + phone;
+        body.innerHTML = '<div class="sub">Loading…</div>';
+        modal.hidden = false;
+        let l;
+        try {
+          l = await api('/admin/api/customers/' + encodeURIComponent(phone) + '/ledger');
+        } catch (e) {
+          body.innerHTML = '<p class="msg err">' + esc(e.message || 'Could not load ledger') + '</p>';
+          return;
+        }
+        const t = l.totals;
+        const when = (ts) => (ts ? new Date(ts).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' }) : '—');
+        document.getElementById('ledgerTitle').textContent = 'Customer ledger · ' + ((l.customer && l.customer.name) || '') + ' ' + l.phone;
+        body.innerHTML =
+          '<div class="fin-grid">' + [
+            finCard('tone-blue', 'Orders', String(t.total_orders), t.delivered_orders + ' delivered · ' + t.cancelled_orders + ' cancelled'),
+            finCard('tone-indigo', 'Total billed', rupees(t.total_billed_paise), 'Confirmed orders'),
+            finCard('tone-green', 'Total paid', rupees(t.total_paid_paise), 'Prepaid + COD collected'),
+            finCard('tone-orange', 'Unpaid COD', rupees(t.unpaid_cod_paise), t.unpaid_orders_paise ? rupees(t.unpaid_orders_paise) + ' on orders awaiting payment' : 'Nothing awaiting payment'),
+            finCard('tone-rose', 'Refunds', 'Pending ' + rupees(t.pending_refunds_paise), 'Refunded ' + rupees(t.completed_refunds_paise)),
+            finCard('tone-teal', 'Wallet balance', rupees(t.wallet_balance_paise), l.wallet && l.wallet.configured ? (l.wallet.entries || []).length + ' wallet entries' : 'Wallet not configured'),
+          ].join('') + '</div>' +
+          '<h3 style="margin:0.8rem 0 0.3rem;font-size:0.95rem">Orders</h3>' +
+          ledgerTable(['Order', 'Date', 'Status', 'Payment', 'Total', 'Paid', 'COD due'], (l.orders || []).map((o) =>
+            '<tr><td class="mono">' + esc(o.order_ref) + '</td><td>' + esc(o.delivery_date || when(o.created_at)) + '</td><td>' + esc(o.status) + '</td><td>' +
+            esc((o.payment_method ? o.payment_method + ' · ' : '') + (PAY_STATUS_LABEL[o.payment_status] || o.payment_status)) + (o.cash_mismatch ? ' <span class="cash-mismatch">⚠️ cash</span>' : '') +
+            '</td><td>' + rupees(o.total_paise) + '</td><td>' + rupees(o.paid_paise) + '</td><td>' + (o.cod_due_paise ? rupees(o.cod_due_paise) : '—') + '</td></tr>')) +
+          '<h3 style="margin:0.8rem 0 0.3rem;font-size:0.95rem">Payments</h3>' +
+          ledgerTable(['When', 'Order', 'Mode', 'Amount', 'Reference'], (l.payments || []).map((p) =>
+            '<tr><td>' + esc(when(p.created_at)) + '</td><td class="mono">' + esc(p.order_ref) + '</td><td>' + esc(payModeLabel(p.method)) + '</td><td>' + rupees(p.amount_paise) + '</td><td>' + esc(p.reference || '') + (p.notes ? '<div class="sub">' + esc(p.notes) + '</div>' : '') + '</td></tr>')) +
+          '<h3 style="margin:0.8rem 0 0.3rem;font-size:0.95rem">Refunds</h3>' +
+          ledgerTable(['Raised', 'Order', 'Status', 'Method', 'Amount', 'Reason'], (l.refunds || []).map((r) =>
+            '<tr><td>' + esc(when(r.created_at)) + '</td><td class="mono">' + esc(r.order_ref) + '</td><td>' + esc(r.status) + '</td><td>' + esc(payModeLabel(r.method)) + '</td><td>' + rupees(r.amount_paise) + '</td><td>' + esc(r.reason || '') + '</td></tr>')) +
+          '<h3 style="margin:0.8rem 0 0.3rem;font-size:0.95rem">Wallet history</h3>' +
+          (l.wallet && l.wallet.configured
+            ? ledgerTable(['When', 'Type', 'Change', 'Order', 'Note'], (l.wallet.entries || []).map((e) =>
+                '<tr><td>' + esc(when(e.created_at)) + '</td><td>' + esc(e.kind) + '</td><td>' + (e.delta_paise < 0 ? '−' : '+') + rupees(Math.abs(e.delta_paise)) + '</td><td class="mono">' + esc(e.order_ref || '') + '</td><td>' + esc(e.note || '') + '</td></tr>'))
+            : '<p class="sub">Wallet is not configured on this server.</p>');
+      }
+      document.getElementById('ledgerCloseBtn')?.addEventListener('click', () => { document.getElementById('ledgerModal').hidden = true; });
+      document.getElementById('ledgerLookupBtn')?.addEventListener('click', () => {
+        const p = (document.getElementById('ledgerPhoneInput').value || '').replace(/\D/g, '');
+        if (p.length < 10) { showMsg('Enter a 10-digit phone number'); return; }
+        openLedger(p);
+      });
+      document.addEventListener('click', (ev) => {
+        const b = ev.target.closest && ev.target.closest('[data-ledger-phone]');
+        if (!b) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        openLedger(b.dataset.ledgerPhone);
+      }, true);
+
+      // Menu purchase cost (per selling unit) with live margin
+      function costMarginText(pricePaise, costPaise) {
+        if (costPaise == null || !Number.isFinite(costPaise)) return '<span class="sub">no cost</span>';
+        const m = pricePaise - costPaise;
+        const p = pricePaise > 0 ? Math.round((m / pricePaise) * 1000) / 10 : null;
+        return '<span style="color:' + (m < 0 ? '#b91c1c' : '#1a7f4a') + ';font-weight:700">' + (m < 0 ? '−' : '') + rupees(Math.abs(m)) + (p != null ? ' · ' + p + '%' : '') + '</span>';
+      }
+      function costCell(d) {
+        const v = d.cost_paise == null ? '' : String(d.cost_paise / 100);
+        return '<div style="display:flex;gap:0.3rem;align-items:center;flex-wrap:wrap">' +
+          '<input class="cost-in" data-cost-code="' + esc(d.code) + '" type="number" min="0" step="0.01" inputmode="decimal" value="' + esc(v) + '" placeholder="Cost ₹" style="width:5.5rem;padding:0.25rem 0.4rem" title="Purchase cost per selling unit" />' +
+          '<button type="button" class="btn ghost" data-save-cost="' + esc(d.code) + '">Save</button></div>' +
+          '<div class="sub" data-margin-for="' + esc(d.code) + '">Margin ' + costMarginText(Number(d.price_paise) || 0, d.cost_paise == null ? null : Number(d.cost_paise)) + '</div>';
+      }
+      document.addEventListener('input', (ev) => {
+        const inp = ev.target.closest && ev.target.closest('.cost-in');
+        if (!inp) return;
+        const code = inp.dataset.costCode;
+        const d = (state.dishes || []).find((x) => x.code === code);
+        if (!d) return;
+        const raw = inp.value.trim();
+        const cost = raw === '' ? null : Math.round(Number(raw) * 100);
+        document.querySelectorAll('[data-margin-for="' + code + '"]').forEach((el) => { el.innerHTML = 'Margin ' + costMarginText(Number(d.price_paise) || 0, cost); });
+      });
+      document.addEventListener('click', async (ev) => {
+        const b = ev.target.closest && ev.target.closest('[data-save-cost]');
+        if (!b) return;
+        const code = b.dataset.saveCost;
+        const inp = b.parentElement.querySelector('.cost-in');
+        const raw = (inp?.value || '').trim();
+        const val = raw === '' ? null : Math.round(Number(raw) * 100);
+        if (val != null && (!Number.isFinite(val) || val < 0)) { showMsg('Enter a valid cost (₹0 or more), or leave blank to clear'); return; }
+        b.disabled = true;
+        try {
+          const data = await api('/admin/api/dishes/' + encodeURIComponent(code) + '/cost', { method: 'PUT', body: JSON.stringify({ cost_paise: val }) });
+          const d = (state.dishes || []).find((x) => x.code === code);
+          if (d) d.cost_paise = data.dish ? data.dish.cost_paise : val;
+          showMsg('Saved purchase cost for ' + code, true);
+        } catch (e) {
+          showMsg(e.message || 'Could not save cost');
+        } finally { b.disabled = false; }
+      });
+
       function showTab(tab) {
         if (tab === 'ammas') tab = 'dashboard';
         state.tab = tab;
@@ -5551,6 +6799,22 @@
         if (tab === 'customers') mtLoad().catch(e=>{mtEl('Msg').textContent=e.message;});
         if (tab === 'referrals') {
           loadReferrals().catch((e) => showMsg(e.message || 'Referrals load failed'));
+        }
+        if (tab === 'riders') {
+          loadSettlements().catch(() => {});
+        }
+        if (tab === 'kitchen') {
+          try {
+            if (!pack.data) loadPack().catch(() => {});
+          } catch {
+            /* packing sheet not initialised yet */
+          }
+        }
+        if (tab === 'payments') {
+          dcLoad().catch(() => {});
+          unpaidLoad().catch(() => {});
+          if (!document.getElementById('expFrom').value) expPreset('today');
+          loadLedger().catch((e) => showMsg(e.message || 'Refunds & payments load failed'));
         }
         if (tab === 'messages') {
           loadConversations().catch(() => {});
@@ -6009,6 +7273,26 @@
           msg.className = 'msg err';
         }
       };
+      const saveFreeDelBtn = document.getElementById('saveFreeDelBtn');
+      if (saveFreeDelBtn) saveFreeDelBtn.onclick = async () => {
+        const msg = document.getElementById('freeDelMsg');
+        try {
+          const data = await api('/admin/api/delivery-settings', {
+            method: 'PUT',
+            body: JSON.stringify({
+              free_delivery_enabled: document.getElementById('freeDelEnabled').value === 'on',
+              free_delivery_above_rupees: Number(document.getElementById('freeDelAbove').value),
+            }),
+          });
+          state.delivery = data;
+          renderDeliverySettings();
+          msg.textContent = 'Free delivery setting saved.';
+          msg.className = 'msg ok';
+        } catch (e) {
+          msg.textContent = e.message;
+          msg.className = 'msg err';
+        }
+      };
       document.getElementById('saveDeliveryTrackBtn').onclick = async () => {
         const msg = document.getElementById('deliveryTrackMsg');
         try {
@@ -6017,9 +7301,9 @@
             body: JSON.stringify({
               track_map_url: document.getElementById('delTrackMap')?.value || '',
               delivery_contact: document.getElementById('delTrackPhone')?.value || '',
-              eta_minutes_z1: Number(document.getElementById('delEtaZ1')?.value || 25),
-              eta_minutes_z2: Number(document.getElementById('delEtaZ2')?.value || 40),
-              eta_minutes_z3: Number(document.getElementById('delEtaZ3')?.value || 55),
+              eta_minutes_z1: Number(document.getElementById('delEtaZ1')?.value || 30),
+              eta_minutes_z2: Number(document.getElementById('delEtaZ2')?.value || 45),
+              eta_minutes_z3: Number(document.getElementById('delEtaZ3')?.value || 60),
               eta_minutes_flat: Number(document.getElementById('delEtaFlat')?.value || 35),
             }),
           });
@@ -6128,20 +7412,8 @@
         if (clearCodBtn) {
           const ref = clearCodBtn.dataset.clearCod;
           if (!ref) return;
-          if (!confirm('Mark money received for ' + ref + '?\nClears COD due (cash/UPI already collected).')) return;
-          clearCodBtn.disabled = true;
-          try {
-            await api('/admin/api/orders/' + encodeURIComponent(ref) + '/allow-cod', {
-              method: 'POST',
-              body: JSON.stringify({ cod_due_rupees: 0, cash_collected: true }),
-            });
-            showMsg('Money received · ' + ref, true);
-            await refresh();
-          } catch (e) {
-            showMsg(e.message || 'Could not clear COD');
-          } finally {
-            clearCodBtn.disabled = false;
-          }
+          // Same dialog as Mark paid: mode, amount collected and reference are recorded; COD trail kept.
+          openMarkPaidModal(ref);
           return;
         }
         const allowCodBtn = ev.target.closest('button[data-allow-cod]');
@@ -6206,9 +7478,9 @@
         if (status === 'cancelled') {
           if (!confirm('Cancel order ' + ref + '?\nCustomer will be notified.')) return;
         } else if (status === 'paid') {
-          if (!confirm('Mark ' + ref + ' as PAID?\nThis confirms payment and notifies the customer.')) return;
-          notify = confirm('Also send WhatsApp payment confirmed message to customer?');
-          body.notify = notify;
+          // Mode (UPI / cash), amount and reference are captured in the Mark paid dialog.
+          openMarkPaidModal(ref);
+          return;
         } else if (status === 'out_for_delivery') {
           if (!confirm(label + ' for ' + ref + '?\nCustomer gets ETA, contact, and map link.')) return;
           const defaults = state.delivery?.settings || {};

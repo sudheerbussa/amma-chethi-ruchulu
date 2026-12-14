@@ -456,7 +456,8 @@ async function expireCredits(db, phone = null) {
          COALESCE(SUM(delta_paise) FILTER (
            WHERE delta_paise > 0 AND expires_at IS NOT NULL AND expires_at <= now()), 0) AS exp_cr,
          COALESCE(-SUM(delta_paise) FILTER (WHERE delta_paise < 0), 0)
-           - COALESCE(SUM(delta_paise) FILTER (WHERE kind = 'order_refund'), 0) AS used
+           - COALESCE(SUM(delta_paise) FILTER (WHERE kind = 'order_refund'), 0)
+           + COALESCE(SUM(delta_paise) FILTER (WHERE kind = 'weight_adjustment' AND delta_paise < 0), 0) AS used
        FROM wallet_ledger
        WHERE ($2::text IS NULL OR phone = $2::text)
        GROUP BY phone
@@ -819,6 +820,50 @@ export async function adminWallet(phone) {
     balance_paise: await walletBalancePaise(ph),
     entries: r.rows,
   };
+}
+
+/**
+ * Refund to ACR wallet (no expiry — it is the customer's money). Idempotent per refund id via the
+ * (kind, brand, order_ref) unique index. Usable at checkout like any other credit.
+ */
+export async function walletCreditForRefund({ phone, amount_paise, order_ref, refund_id, by }) {
+  const p = await refPool();
+  if (!p) throw new Error('Wallet is not configured (referral DB missing)');
+  const ph = normalizePhone(phone);
+  const amount = Math.round(Number(amount_paise) || 0);
+  if (ph.length < 12) throw new Error('Valid customer phone required for wallet credit');
+  if (amount <= 0) throw new Error('Refund amount must be positive');
+  const ref = String(order_ref || '').trim().toUpperCase();
+  const key = ref + '#refund-' + String(refund_id);
+  const r = await p.query(
+    `INSERT INTO wallet_ledger (phone, delta_paise, kind, brand, order_ref, note, created_by)
+     VALUES ($1, $2::int, 'refund_credit', $3, $4, $5, $6)
+     ON CONFLICT DO NOTHING
+     RETURNING id`,
+    [ph, amount, REFERRAL_BRAND, key, 'Refund · ' + ref, String(by || 'admin').slice(0, 60)],
+  );
+  const balance_paise = await walletBalancePaise(ph);
+  return { credited: Boolean(r.rows[0]), already: !r.rows[0], ledger_id: r.rows[0]?.id ?? null, phone: ph, amount_paise: amount, balance_paise };
+}
+
+/**
+ * Item 3.2: final-weight wallet adjustment (never expires). key = "<REF>#weight-<edit>-<target>" so a
+ * double-submitted save cannot credit twice; re-edits post only the delta (positive credit or negative correction).
+ */
+export async function walletAdjustForWeight({ phone, delta_paise, order_ref, key, by }) {
+  const p = await refPool();
+  if (!p) throw new Error('Wallet is not configured (referral DB missing)');
+  const ph = normalizePhone(phone);
+  const delta = Math.round(Number(delta_paise) || 0);
+  if (ph.length < 12) throw new Error('Valid customer phone required for wallet credit');
+  if (!delta) return { applied: false, phone: ph, delta_paise: 0 };
+  const ref = String(order_ref || '').trim().toUpperCase();
+  const r = await p.query(
+    'INSERT INTO wallet_ledger (phone, delta_paise, kind, brand, order_ref, note, created_by) ' +
+      "VALUES ($1, $2::int, 'weight_adjustment', $3, $4, $5, $6) ON CONFLICT DO NOTHING RETURNING id",
+    [ph, delta, REFERRAL_BRAND, String(key || ref).slice(0, 120), (delta > 0 ? 'Final weight credit · ' : 'Final weight correction · ') + ref, String(by || 'admin').slice(0, 60)],
+  );
+  return { applied: Boolean(r.rows[0]), ledger_id: r.rows[0]?.id ?? null, phone: ph, delta_paise: delta };
 }
 
 export async function adminAdjustWallet({ phone, delta_paise, note, by }) {
