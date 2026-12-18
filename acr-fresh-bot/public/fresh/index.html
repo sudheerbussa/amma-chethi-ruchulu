@@ -862,7 +862,6 @@
               <dt>Delivery</dt><dd>${esc(zoneTitleText(state.zone) || "To be confirmed by call")}${state.zone && zoneFeeText(state.zone) ? ` · ${esc(zoneFeeText(state.zone))}` : ""}${state.km != null ? ` · ~${state.km} km` : ""}</dd>
               <dt>Address</dt><dd>${esc(state.address)}${chosenLocality() ? ` · ${esc(chosenLocality())}` : ""}</dd>
               <dt>Slot</dt><dd>${esc(slotLabel)}</dd>
-              ${referralRowHtml()}
               ${walletRowHtml()}
             </div>
             <div class="card-box" style="margin-top:0.75rem">
@@ -875,7 +874,7 @@
                 <input type="radio" name="cPay" value="cod" ${state.payment === "cod" ? "checked" : ""} />
                 Cash on delivery (COD)
               </label>
-              <p class="hint" style="margin:0.5rem 0 0">Delivery fee &amp; offers applied on final total. COD shows as COD due in our kitchen app.</p>
+              <p class="hint" style="margin:0.5rem 0 0">Delivery fee &amp; offers applied on final total. COD is paid to the delivery partner at your door.</p>
             </div>`;
           el.wizBody.querySelectorAll('input[name="cPay"]').forEach((inp) => {
             inp.addEventListener("change", () => {
@@ -1142,7 +1141,6 @@
                 ? { code: x.code, pack_kg: x.pack_kg, qty: x.qty }
                 : { code: x.code, qty: x.qty }
             ),
-            referral_code: referralInput() || undefined,
             t: state.waToken || undefined,
             use_wallet: state.waToken ? state.useWallet !== false : undefined,
           };
@@ -1234,7 +1232,7 @@
         if (!use) return "";
         return `<dt>ACR Credit</dt><dd><label style="display:flex;gap:0.45rem;align-items:center">
           <input type="checkbox" id="cWallet" ${state.useWallet !== false ? "checked" : ""} />
-          Use up to ${paise(use)} (balance ${paise(state.wallet.balance_paise)}, max ${state.wallet.max_pct}% of food)
+          Use up to ${paise(use)} (balance ${paise(state.wallet.balance_paise)}, max ${state.wallet.max_pct}% of items total)
         </label></dd>`;
       }
 

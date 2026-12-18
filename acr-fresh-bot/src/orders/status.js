@@ -33,7 +33,7 @@ export function customerStatusLabel(status) {
     case 'pending_payment':
       return 'Waiting for payment';
     case 'paid':
-      return 'Paid — kitchen will prepare';
+      return 'Paid — being packed';
     case 'preparing':
       return 'Being prepared';
     case 'out_for_delivery':
@@ -341,8 +341,7 @@ export async function applyOrderStatus(orderRef, status, { notifyCustomer = true
       } else if (status === 'paid') {
         await sendButtons(updated.phone, msg, [
           { id: 'status', title: 'My status' },
-          { id: 'lunch', title: 'Order lunch' },
-          { id: 'dinner', title: 'Order dinner' },
+          { id: 'order', title: 'View Menu & Order' },
         ]);
       } else if (status === 'out_for_delivery') {
         if (trackForNotify?.track_map_url) {
@@ -363,8 +362,7 @@ export async function applyOrderStatus(orderRef, status, { notifyCustomer = true
       } else if (status === 'cancelled') {
         await sendButtons(updated.phone, msg, [
           { id: 'help', title: 'Help' },
-          { id: 'lunch', title: 'Lunch' },
-          { id: 'dinner', title: 'Dinner' },
+          { id: 'order', title: 'View Menu & Order' },
         ]);
       } else {
         await sendText(updated.phone, msg);

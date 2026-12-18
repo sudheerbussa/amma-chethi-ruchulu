@@ -35,6 +35,7 @@ import { loadPosterAutoSettings } from '../poster-settings.js';
 import {
   captureReferralFromText,
   referPromoLine,
+  REFERRAL_OFFERS_ENABLED,
   referInfoMessages,
   referralAppliedText,
   referralWelcomeFor,
@@ -155,7 +156,9 @@ async function sendReferInfo(phone, profile = '') {
     const name = (await getDb().getCustomer(phone))?.name || profile;
     const info = await referInfoMessages(phone, name);
     if (!info) {
-      await sendText(phone, 'Referral program is paused right now. Tap View Menu & Order to order.');
+      await sendText(phone, REFERRAL_OFFERS_ENABLED
+        ? 'Referral program is paused right now. Tap View Menu & Order to order.'
+        : 'Tap *View Menu & Order* to order fresh vegetables & fruits.');
       return;
     }
     await sendText(phone, info.intro);
@@ -536,7 +539,9 @@ async function sendMoreMenu(phone) {
   const rows = [
     { id: 'view_menu_posters', title: 'Menu posters', description: 'Price list images' },
     { id: 'reorder', title: 'Order again', description: 'Re-add last items' },
-    { id: 'refer', title: 'Refer & earn', description: 'Friend gets discount · you earn credit' },
+    ...(REFERRAL_OFFERS_ENABLED
+      ? [{ id: 'refer', title: 'Refer & earn', description: 'Friend gets discount · you earn credit' }]
+      : []),
   ];
   if (rateOrder) {
     rows.push({
@@ -640,7 +645,7 @@ async function sendHelpMenu(phone) {
   const ref = pending?.order_ref || latest?.order_ref || '';
   let context =
     `సహాయం కావాలా?\n` +
-    `Website లో topic ఎంచుకుని message పంపండి — kitchen ticket పడుతుంది.`;
+    `Website లో topic ఎంచుకుని message పంపండి — మా team కి ticket పడుతుంది.`;
   if (pending) {
     context =
       `ఆర్డర్ ${pending.order_ref} చెల్లింపు కోసం వేచి (${formatPaise(pending.total_paise)}).\n` +
@@ -655,7 +660,7 @@ async function sendHelpMenu(phone) {
       phone,
       `Help & support 🛟\n\n${context}`,
       { displayText: 'Open help form', url },
-      { footer: 'Ticket → kitchen WhatsApp' },
+      { footer: 'Ticket → ACR Fresh team' },
     );
   } catch (err) {
     console.error('help CTA failed', err.message || err);
@@ -744,7 +749,7 @@ async function handleHelpTopic(phone, topicId) {
         `Order ${latest.order_ref} was cancelled.\n` +
           `${formatLinesText(getOrderLines(latest))} · ${formatPaise(latest.total_paise)}\n\n` +
           `Reply with what you need (refund check / re-order / other).\n` +
-          `Or tap Lunch / Dinner for a fresh order.`,
+          `Or tap View Menu & Order to order again.`,
         [
           orderCtaButton(),
           { id: 'more_menu', title: 'More' },
@@ -758,7 +763,7 @@ async function handleHelpTopic(phone, topicId) {
       await sendText(
         phone,
         `Order ${latest.order_ref} is already paid (${latest.status}).\n` +
-          `Reply in a short message if you need kitchen to stop/refund — include order ID if you have it.\n\n` +
+          `Reply in a short message if you need us to stop/refund — include order ID if you have it.\n\n` +
           `Type Cancel to leave help.`,
       );
       return;
@@ -767,7 +772,7 @@ async function handleHelpTopic(phone, topicId) {
     await sendText(
       phone,
       `Tell us what you need (refund / re-order / other). Include order ID if you have it.\n` +
-        `Kitchen will reply on WhatsApp.\n\n` +
+        `Our team will reply on WhatsApp.\n\n` +
         `Type Cancel to go back.`,
     );
     return;
@@ -792,7 +797,7 @@ async function handleHelpTopic(phone, topicId) {
             : 'support'
     }.\n\n` +
       `Please type a short message (order ID if any, what went wrong).\n` +
-      `We will message you from the kitchen number.\n\n` +
+      `Our team will reply on this chat.\n\n` +
       `Type Cancel to go back.`,
   );
 }
@@ -823,7 +828,7 @@ async function submitHelpTicket(phone, topic, message) {
   await sendButtons(
     phone,
     `Thanks — we received your request (#${ticket.id}).\n` +
-      `Kitchen will check and reply on this chat soon.\n\n` +
+      `Our team will check and reply on this chat soon.\n\n` +
       `Support contact: +${config.supportPhone}`,
     [
       { id: 'status', title: 'My status' },
@@ -970,7 +975,7 @@ async function sendQtyPrompt(phone, dish, left) {
       ? `\n\nTap 1 or 2, or type a number 1–${max}. Tap ← Back to pick another dish.`
       : `\n\nTap a quantity, or ← Back to pick another dish.`) +
     (dish.note ? `\n(${dish.note})` : '') +
-    (dish.advance_only ? `\nNote: advance order item — we will confirm with kitchen.` : '');
+    (dish.advance_only ? `\nNote: advance order item — we will confirm with our team.` : '');
 
   await sendButtons(phone, body, buttons, { footer: `Max ${max} · type qty or BACK` });
 }
@@ -2475,7 +2480,7 @@ async function sendOrderPayment(phone, {
     `${who}Order ${orderRef} noted ✅\n` +
     when +
     `${itemsText}\n` +
-    `Food: ${formatPaise(foodPaise)}\n` +
+    `Items: ${formatPaise(foodPaise)}\n` +
     discountLine +
     `Delivery (${deliveryLabel}): ${fee === 0 && /free/i.test(String(deliveryLabel || '')) ? 'FREE' : formatPaise(fee)}\n` +
     `Total: ${formatPaise(totalPaise)}\n` +
@@ -2547,7 +2552,7 @@ async function sendStatus(phone) {
   } else if (order.status === 'cancelled') {
     extra = '\n\nRefund / re-order — type HELP.';
   } else if (order.status === 'delivered' && !await getDb().getFeedbackByOrder(order.order_ref)) {
-    extra = '\n\nRate your food: reply RATE.';
+    extra = '\n\nRate your order: reply RATE.';
   } else if (order.status === 'out_for_delivery') {
     const deliv = await getDb().getDeliverySettings();
     const track = resolveDeliveryTrack({ order, settings: deliv });
@@ -2560,12 +2565,11 @@ async function sendStatus(phone) {
     `Order ${order.order_ref}\n` +
     `Status: ${customerStatusLabel(order.status)}\n` +
     `${formatLinesText(getOrderLines(order))}\n` +
-    `Food: ${formatPaise(order.food_paise ?? order.total_paise - fee + disc)}\n` +
+    `Items: ${formatPaise(order.food_paise ?? order.total_paise - fee + disc)}\n` +
     (disc > 0 ? `Discount: −${formatPaise(disc)}\n` : '') +
     `Delivery: ${fee === 0 && order.free_delivery ? 'FREE' : formatPaise(fee)}\n` +
     `Total: ${formatPaise(order.total_paise)}\n` +
     `Address: ${order.address}\n` +
-    `Meal: ${order.meal}` +
     (order.service_label || order.service_date
       ? `\nService: ${order.service_label || order.service_date}`
       : '') +
@@ -3218,7 +3222,7 @@ export async function handleIncoming(msg) {
       return;
     }
     if (order.status === 'paid' || order.status === 'preparing' || order.status === 'out_for_delivery' || order.status === 'delivered') {
-      await sendText(phone, `Already marked paid / in kitchen.\n\n${paymentThanksMessage(order)}`);
+      await sendText(phone, `Already marked paid.\n\n${paymentThanksMessage(order)}`);
       return;
     }
     if (order.status !== 'pending_payment') {
@@ -3250,7 +3254,7 @@ export async function handleIncoming(msg) {
       await sendButtons(
         phone,
         `Thanks — we received your payment claim for ${order.order_ref}.\n` +
-          `Kitchen will confirm shortly. If you used Pay now, wait a moment for auto-update.\n` +
+          `Our team will confirm shortly. If you used Pay now, wait a moment for auto-update.\n` +
           `Type STATUS anytime.`,
         [
           { id: 'status', title: 'My status' },
@@ -3348,7 +3352,7 @@ export async function handleIncoming(msg) {
         phone,
         `Order ${latest.order_ref} is already paid (${latest.status}).\n` +
           `After payment, cancel isn’t available from chat.\n` +
-          `Tap Help so kitchen can assist, or Status for a live update.`,
+          `Tap Help so our team can assist, or Status for a live update.`,
         [
           { id: 'help', title: 'Help' },
           { id: 'status', title: 'Status' },

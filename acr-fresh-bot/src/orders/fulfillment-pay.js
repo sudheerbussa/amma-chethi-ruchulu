@@ -83,7 +83,7 @@ export async function sendCodConfirmedMessage(phone, order) {
     phone,
     `✅ Order ${order.order_ref} confirmed (COD).\n` +
       `${when}\n` +
-      `Kitchen will prepare your food.\n` +
+      `We will pack your fresh vegetables & fruits.\n` +
       `Track anytime: STATUS`,
   );
   await sendButtons(phone, 'Need anything else?', [

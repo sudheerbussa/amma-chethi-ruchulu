@@ -9,6 +9,12 @@ import { formatPaise } from './orders/cart.js';
 
 export const REFERRAL_BRAND = config.adminHubProduct === 'fresh' ? 'fresh' : 'food';
 
+/**
+ * Dec 18 2026: referral offers are turned off and hidden on ACR Fresh (customer decision).
+ * Wallet / ACR Credit (refunds, weight adjustments) keeps working.
+ */
+export const REFERRAL_OFFERS_ENABLED = REFERRAL_BRAND !== 'fresh';
+
 const PAID_STATUSES = ['paid', 'preparing', 'out_for_delivery', 'delivered'];
 
 export const DEFAULT_REFERRAL_SETTINGS = {
@@ -181,6 +187,7 @@ export async function getReferralSettings() {
 
 /** Welcome-message line that sells the benefit, so people actually type REFER. */
 export async function referPromoLine() {
+  if (!REFERRAL_OFFERS_ENABLED) return '';
   try {
     const s = await getReferralSettings();
     if (!s.enabled) return '';
@@ -387,6 +394,7 @@ async function evaluateReferral({ phone, code }) {
 
 /** Website "Check" button: same rules as capture, nothing saved. */
 export async function previewReferral({ phone, code }) {
+  if (!REFERRAL_OFFERS_ENABLED) return { status: 'disabled' };
   const res = await evaluateReferral({ phone, code });
   if (res.status !== 'ok') return res;
   const { owner: _o, phone: _p, ...rest } = res;
@@ -394,6 +402,7 @@ export async function previewReferral({ phone, code }) {
 }
 
 export async function captureReferral({ phone, code, source = 'whatsapp' }) {
+  if (!REFERRAL_OFFERS_ENABLED) return { status: 'disabled' };
   const res = await evaluateReferral({ phone, code });
   if (res.status !== 'ok') return res;
   const { owner, phone: ph, ...base } = res;
@@ -422,6 +431,7 @@ export async function captureReferralFromText(phone, text, source = 'whatsapp') 
  * Null when not referred, already ordered, rejected, or program off.
  */
 export async function referralWelcomeFor(phone) {
+  if (!REFERRAL_OFFERS_ENABLED) return null;
   try {
     const settings = await activeSettings();
     const dishDeal = foodDishDeal(settings);
@@ -582,6 +592,7 @@ export async function walletRefundForOrder(order) {
  * @returns {Promise<null | { referrer_phone: string, reward_paise: number, balance_paise: number, referee_phone: string }>}
  */
 export async function onOrderDelivered(order) {
+  if (!REFERRAL_OFFERS_ENABLED) return null;
   const settings = await activeSettings();
   if (!settings || !order?.phone || !order?.order_ref) return null;
   // Qualifies if the friend's order used the referral welcome (dish deal has no minimum) or met the min.
@@ -657,6 +668,7 @@ export function referralShareMessage({ code, settings }) {
 }
 
 export async function referInfoMessages(phone, name) {
+  if (!REFERRAL_OFFERS_ENABLED) return null;
   const settings = await activeSettings();
   if (!settings) return null;
   const row = await getOrCreateCode(phone, name);
@@ -742,10 +754,10 @@ export async function walletSummaryText(phone) {
   return (
     `💰 *ACR Credit*: ${formatPaise(bal)}\n` +
     (bal > 0
-      ? `Next order checkout లో auto apply అవుతుంది (food bill లో max ${settings.wallet_max_pct}%) — Food & Fresh రెండింటిలో.\n`
+      ? `Next order checkout లో auto apply అవుతుంది (items total లో max ${settings.wallet_max_pct}%).\n`
       : '') +
     (lines.length ? `\n${lines.join('\n')}\n` : '\nఇంకా credit లేదు.\n') +
-    `\nFriends ని refer చేసి credit సంపాదించండి — type *REFER*.`
+    (REFERRAL_OFFERS_ENABLED ? `\nFriends ని refer చేసి credit సంపాదించండి — type *REFER*.` : '')
   );
 }
 

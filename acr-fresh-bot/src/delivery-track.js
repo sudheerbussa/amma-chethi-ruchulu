@@ -62,7 +62,7 @@ export function deliveryTrackLines(track) {
     lines.push(`📞 Delivery contact: ${track.delivery_contact_label}`);
   }
   if (track?.track_map_url) lines.push(`📍 Tap “Track on map” below for location`);
-  else lines.push(`📍 Rider / kitchen will call if needed`);
+  else lines.push(`📍 Our delivery team will call if needed`);
   return lines;
 }
 
