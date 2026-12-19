@@ -104,6 +104,8 @@ function pinFromAddressText(text) {
   const lat = Number(m[1]);
   const lng = Number(m[2]);
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  // (0, 0) is "null island" — written by the old null-pin bug, never a real delivery pin.
+  if (lat === 0 && lng === 0) return null;
   return { lat, lng };
 }
 
@@ -742,9 +744,16 @@ export function mountStorefront(app) {
         return;
       }
 
-      const lat = Number(body.lat);
-      const lng = Number(body.lng);
-      const hasPin = Number.isFinite(lat) && Number.isFinite(lng);
+      // The website sends lat/lng null when no pin was set; Number(null) === 0, so check "sent" first.
+      const pinSent = (v) => v !== null && v !== undefined && String(v).trim() !== '';
+      const lat = pinSent(body.lat) ? Number(body.lat) : NaN;
+      const lng = pinSent(body.lng) ? Number(body.lng) : NaN;
+      const hasPin =
+        Number.isFinite(lat) &&
+        Number.isFinite(lng) &&
+        lat >= -90 && lat <= 90 &&
+        lng >= -180 && lng <= 180 &&
+        !(lat === 0 && lng === 0);
 
       let address = String(body.address || '').trim();
       if (address.length < 5) {
@@ -775,9 +784,8 @@ export function mountStorefront(app) {
         if (!address.includes('maps.google')) {
           address = `${address}\n📍 ${maps}`.trim();
         }
-        if (farPin && Number.isFinite(z.km)) {
-          address = `${address}\n⚠️ Pin shows ~${z.km.toFixed(1)} km (outside area) — call customer to confirm location`;
-        }
+        // No warning text in the address: the admin/rider alert adds it via orderReviewLine, and the
+        // stored address is shown back to the customer ("My status").
       } else {
         // No pin: use the distance the customer picked, else the default zone — admin reviews either way.
         deliveryZone = pickedOk ? picked : localityInfo?.zone || DEFAULT_ZONE_ID;

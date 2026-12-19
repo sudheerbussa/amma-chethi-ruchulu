@@ -24,6 +24,14 @@ export function assessLocation(lat, lng) {
   }
   const la = Number(lat);
   const lo = Number(lng);
+  // (0, 0) "null island" is a missing pin (e.g. null coerced to 0), not a real location.
+  if (Number.isFinite(la) && Number.isFinite(lo) && Math.abs(la) < 1e-6 && Math.abs(lo) < 1e-6) {
+    return {
+      needed: true,
+      code: LOCATION_REVIEW_NO_PIN,
+      reason: 'No location pin — distance not verified (address text only). Confirm the area is in Guntur.',
+    };
+  }
   if (!Number.isFinite(la) || !Number.isFinite(lo)) {
     return {
       needed: true,

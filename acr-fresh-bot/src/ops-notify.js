@@ -8,9 +8,12 @@ import { formatLinesText, formatPaise, getOrderLines } from './orders/cart.js';
 
 export function orderPinCoords(order) {
   if (!order) return null;
+  const pinSent = (v) => v !== null && v !== undefined && String(v).trim() !== '';
+  if (!pinSent(order.delivery_lat) || !pinSent(order.delivery_lng)) return null;
   const lat = Number(order.delivery_lat);
   const lng = Number(order.delivery_lng);
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (lat === 0 && lng === 0) return null;
   return { lat, lng };
 }
 

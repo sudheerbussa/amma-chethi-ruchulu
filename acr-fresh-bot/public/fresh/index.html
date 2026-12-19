@@ -1118,6 +1118,14 @@
         return "";
       }
 
+      /** Send a pin only when both coordinates are real numbers and not (0, 0). */
+      function hasCheckoutPin() {
+        if (state.lat == null || state.lng == null || state.lat === "" || state.lng === "") return false;
+        const la = Number(state.lat);
+        const lo = Number(state.lng);
+        return Number.isFinite(la) && Number.isFinite(lo) && !(la === 0 && lo === 0);
+      }
+
       async function placeOrder() {
         el.wizNext.disabled = true;
         el.wizMsg.className = "hint";
@@ -1131,8 +1139,7 @@
             fulfillment_type: "delivery",
             delivery_slot: state.slot,
             address: state.address,
-            lat: state.lat,
-            lng: state.lng,
+            ...(hasCheckoutPin() ? { lat: Number(state.lat), lng: Number(state.lng) } : {}),
             delivery_zone: state.zone || undefined,
             locality: chosenLocality() || undefined,
             payment: state.payment === "cod" ? "cod" : "unpaid",
