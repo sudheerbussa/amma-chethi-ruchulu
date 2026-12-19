@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { DEFAULT_ZONE_ID, SERVING_AREA, publicDeliveryZones, publicGunturLocalities, resolveLocality, zoneIds, zoneFeeLabel, zoneTitle } from '../delivery-zones.js';
 import { assessLocation } from '../location-review.js';
 /**
@@ -52,6 +53,23 @@ import {
 const FRESH_PAGE = resolveFromRoot('public/fresh/index.html');
 const FEEDBACK_PAGE = resolveFromRoot('public/fresh/feedback.html');
 const HELP_PAGE = resolveFromRoot('public/fresh/help.html');
+const WHATSAPP_LANDING_PAGE = resolveFromRoot('public/fresh/whatsapp.html');
+
+/** WhatsApp number for the ad landing page: FRESH_WHATSAPP_NUMBER if set, else the same line /fresh uses. */
+function whatsappLandingDigits() {
+  const envFresh = String(process.env.FRESH_WHATSAPP_NUMBER || '').replace(/\D/g, '');
+  return envFresh || orderWhatsappDigits();
+}
+
+function formatWaDisplay(digits) {
+  const d = String(digits);
+  if (d.length === 12 && d.startsWith('91')) return '+91 ' + d.slice(2, 7) + ' ' + d.slice(7);
+  return '+' + d;
+}
+
+function escAttr(v) {
+  return String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
 
 const checkoutHits = new Map();
 const CHECKOUT_WINDOW_MS = 15 * 60 * 1000;
@@ -227,6 +245,27 @@ export function mountStorefront(app) {
   app.get(['/fresh/help', '/fresh/help/'], (_req, res) => {
     res.setHeader('Cache-Control', 'no-cache');
     res.sendFile(HELP_PAGE);
+  });
+
+  // Ad landing page: opens the ACR-FRESH WhatsApp bot (1 s client-side auto-open for real visitors).
+  app.get(['/whatsapp', '/whatsapp/'], async (_req, res) => {
+    try {
+      const digits = whatsappLandingDigits();
+      const waUrl = 'https://wa.me/' + digits + '?text=' + encodeURIComponent('Hi Fresh');
+      const base = String(config.publicBaseUrl || 'https://fresh.ammachethiruchulu.co.in').replace(/\/$/, '');
+      const tpl = await fs.promises.readFile(WHATSAPP_LANDING_PAGE, 'utf8');
+      const html = tpl
+        .split('__WA_URL__').join(escAttr(waUrl))
+        .split('__WA_DISPLAY__').join(escAttr(formatWaDisplay(digits)))
+        .split('__PAGE_URL__').join(escAttr(base + '/whatsapp'));
+      res.setHeader('Cache-Control', 'no-cache');
+      res.type('html');
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.status(200).send(html);
+    } catch (err) {
+      console.error('[whatsapp-landing]', err.message || err);
+      res.redirect(302, '/fresh');
+    }
   });
 
   app.get('/api/storefront/feedback/context', async (req, res) => {
