@@ -45,5 +45,12 @@ fs.writeFileSync(
   JSON.stringify({ type: 'module', private: true }, null, 2) + '\n',
 );
 
+// pdfkit (via linebreak -> unicode-properties) reads ./data.trie next to the running file at import time.
+fs.copyFileSync(
+  path.join(root, 'node_modules', 'unicode-properties', 'data.trie'),
+  path.join(outdir, 'data.trie'),
+);
+
 console.log('Built', outfile);
+console.log('Copied dist/data.trie (pdfkit line breaking data)');
 console.log('Next: npm run package  →  scp release tarball to VPS');

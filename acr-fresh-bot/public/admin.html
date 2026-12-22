@@ -1615,6 +1615,7 @@
                 <label style="display:inline-flex;gap:0.25rem;align-items:center;margin:0"><input type="checkbox" id="packOut" /> include out for delivery</label>
                 <button type="button" id="packLoad">Show sheet</button>
                 <button type="button" class="btn ghost" id="packPrint">🖨 Print</button>
+                <button type="button" class="btn ghost" id="packBillsPdf" title="All order bill PDFs for this delivery date + slot (one order per page, for printing)">🧾 All Bills PDF</button>
                 <span class="sub" id="packMsg" style="margin:0"></span>
               </div>
               <div id="packSheetOut" class="sub">Pick a date and press “Show sheet”.</div>
@@ -3450,7 +3451,10 @@
           ? '<button type="button" class="btn ghost violet" data-weights-ref="' + esc(o.order_ref) + '" title="Enter actual packed weights — adjusts COD / bill, or credits wallet if underweight on prepaid">⚖️ Final weights</button>'
           : '';
         const assign = riderAssignControls(o);
-        return statusBtns + reviseBtn + weighBtn + assign + codActionBtns(o) + waBtn + riderBtn;
+        const billBtn =
+          '<button type="button" class="btn ghost" data-bill-ref="' + esc(o.order_ref || '') +
+          '" title="Open A4 bill PDF / pre-delivery packing checklist">🧾 Bill PDF</button>';
+        return statusBtns + reviseBtn + weighBtn + assign + codActionBtns(o) + waBtn + riderBtn + billBtn;
       }
 
       /** Open door-cash balance (COD confirmed, cash not collected yet). */
@@ -6389,6 +6393,28 @@
       document.getElementById('packUnpaid')?.addEventListener('change', loadPack);
       document.getElementById('packOut')?.addEventListener('change', loadPack);
       document.getElementById('packPrint')?.addEventListener('click', printPack);
+      document.getElementById('packBillsPdf')?.addEventListener('click', async () => {
+        const dateEl = document.getElementById('packDate');
+        if (!dateEl.value) dateEl.value = istTodayStr();
+        const day = dateEl.value;
+        const slot = document.getElementById('packSlot').value || 'all';
+        // Same statuses as the packing sheet on screen, plus delivered (so past days can be reprinted). Cancelled never included.
+        const st = ['paid', 'preparing', 'delivered'];
+        if (document.getElementById('packUnpaid').checked) st.push('pending_payment');
+        if (document.getElementById('packOut').checked) st.push('out_for_delivery');
+        const msg = document.getElementById('packMsg');
+        const btn = document.getElementById('packBillsPdf');
+        btn.disabled = true;
+        msg.textContent = 'Preparing bills PDF…';
+        try {
+          await openAuthedPdf('/admin/api/orders/bills.pdf?date=' + encodeURIComponent(day) + '&slot=' + encodeURIComponent(slot) + '&statuses=' + encodeURIComponent(st.join(',')), 'ACR-Fresh-Bills-' + day + '.pdf');
+          msg.textContent = 'Bills PDF opened — print one order per page.';
+        } catch (e) {
+          msg.textContent = e.message || 'Could not open bills PDF';
+        } finally {
+          btn.disabled = false;
+        }
+      });
 
       // ---------- Item 3.2: stock per item + final weights ----------
       function stockLabel(d) {
@@ -7405,7 +7431,47 @@
         }
       };
 
+      /** Open an admin PDF in a new tab. Token goes in the Authorization header, never in the URL. */
+      async function openAuthedPdf(url, fallbackName) {
+        // Open the tab synchronously (inside the click) so pop-up blockers allow it.
+        let w = null;
+        try { w = window.open('', '_blank'); } catch { w = null; }
+        try {
+          const res = await fetch(url, { headers: { Authorization: 'Bearer ' + token() } });
+          if (!res.ok) {
+            const data = await res.json().catch(() => ({}));
+            throw new Error(data.error || res.statusText || 'Could not open PDF');
+          }
+          const blob = new Blob([await res.blob()], { type: 'application/pdf' });
+          const objUrl = URL.createObjectURL(blob);
+          if (w) {
+            w.location = objUrl;
+          } else {
+            const a = document.createElement('a');
+            a.href = objUrl;
+            a.download = fallbackName || 'acr-fresh-bill.pdf';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+          }
+          setTimeout(() => URL.revokeObjectURL(objUrl), 120000);
+        } catch (e) {
+          if (w) w.close();
+          throw e;
+        }
+      }
+
       async function orderAction(ev) {
+        const billBtn = ev.target.closest('button[data-bill-ref]');
+        if (billBtn) {
+          const ref = billBtn.dataset.billRef;
+          if (!ref) return;
+          billBtn.disabled = true;
+          openAuthedPdf('/admin/api/orders/' + encodeURIComponent(ref) + '/bill.pdf', 'ACR-Fresh-Bill-' + ref + '.pdf')
+            .catch((e) => showMsg(e.message || 'Could not open bill PDF'))
+            .finally(() => { billBtn.disabled = false; });
+          return;
+        }
         const reviseBtn = ev.target.closest('button[data-revise-ref]');
         if (reviseBtn) {
           openReviseModal(reviseBtn.dataset.reviseRef);

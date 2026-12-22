@@ -13,6 +13,8 @@ STAGE="$OUT_DIR/$NAME"
 mkdir -p "$STAGE/dist" "$STAGE/public" "$STAGE/assets" "$STAGE/data"
 
 cp -a "$ROOT/dist/server.js" "$ROOT/dist/package.json" "$STAGE/dist/"
+# pdfkit needs unicode-properties data.trie beside dist/server.js
+cp -a "$ROOT/dist/data.trie" "$STAGE/dist/"
 # pg is external to the bundle — ship production deps for Postgres mode
 cp "$ROOT/package.json" "$ROOT/package-lock.json" "$STAGE/" 2>/dev/null || cp "$ROOT/package.json" "$STAGE/"
 ( cd "$STAGE" && npm install --omit=dev --no-audit --no-fund ) || true

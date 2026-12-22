@@ -28,12 +28,15 @@ import { reviseOrderShortSupply } from '../orders/revise.js';
 import { parseStockInput } from '../orders/stock.js';
 import { cutoffSummary } from '../cutoff-info.js';
 import { buildPackingSheet } from '../reports/packing.js';
+import { generateOrderBillPdfBuffer, generateBatchOrderBillsPdfBuffer, orderNo } from '../reports/order-bill-pdf.js';
+import { PACKING_STATUSES, DEFAULT_PACKING_STATUSES } from '../reports/packing.js';
 import { listUnpaidOnlineOrders, sendPaymentReminder } from '../orders/payment-reminders.js';
 import { sendText as sendWhatsAppText } from '../whatsapp.js';
 import { applyFinalWeights, lineOrderedUnits, weightMode, WEIGHABLE_STATUSES } from '../orders/final-weight.js';
 import { getOrderLines as orderLinesForWeights } from '../orders/cart.js';
 import {
   nowIst,
+  parseSlotId,
   listDaySlotHours,
   enrichSlotsWithCounts,
   SLOT_OCCUPYING_STATUSES,
@@ -558,6 +561,89 @@ export function mountAdmin(app) {
     } catch (err) {
       console.error("payment reminder failed", err);
       res.status(500).json({ error: "Could not send reminder" });
+    }
+  });
+
+  // Bill PDF delivery checklist (per order + all bills for a delivery date).
+  // NOTE: "/orders/bills.pdf" must stay registered before any "/orders/:ref/..." GET route.
+  const BILL_ALL_STATUSES = ['pending_payment', 'paid', 'preparing', 'out_for_delivery', 'delivered'];
+  const billFileName = (s) => String(s || 'order').replace(/[^A-Za-z0-9._-]+/g, '-');
+  function sendBillPdf(req, res, buf, filename) {
+    const download = String(req.query.download || '') === '1';
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', (download ? 'attachment' : 'inline') + '; filename="' + filename + '"');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Length', String(buf.length));
+    res.end(buf);
+  }
+
+  app.get("/admin/api/orders/bills.pdf", auth, async (req, res) => {
+    try {
+      const date = String(req.query.date || nowIst().isoDate).slice(0, 10);
+      if (!isIsoDate(date)) {
+        res.status(400).json({ error: 'date must be YYYY-MM-DD' });
+        return;
+      }
+      let statuses;
+      if (req.query.statuses != null && String(req.query.statuses) !== '') {
+        statuses = String(req.query.statuses).split(',').map((x) => x.trim()).filter(Boolean);
+        const bad = statuses.find((x) => !PACKING_STATUSES.includes(x) && x !== 'delivered');
+        if (bad) {
+          res.status(400).json({ error: 'Unknown status: ' + bad });
+          return;
+        }
+      } else if (String(req.query.scope || '') === 'packing') {
+        statuses = DEFAULT_PACKING_STATUSES.slice();
+      } else {
+        statuses = BILL_ALL_STATUSES.slice();
+      }
+      let hour = null;
+      const slot = req.query.slot;
+      if (slot != null && slot !== '' && String(slot).toLowerCase() !== 'all') {
+        const h = Number(slot);
+        if (!Number.isInteger(h) || h < 0 || h > 23) {
+          res.status(400).json({ error: 'slot must be an hour 0-23 or "all"' });
+          return;
+        }
+        hour = h;
+      }
+      const slotHour = (o) => {
+        const p = parseSlotId(o.delivery_slot);
+        return p ? p.hour : null;
+      };
+      const orders = (await getDb().listOrdersForServiceDate(date, statuses))
+        .filter((o) => o.status !== 'cancelled')
+        .filter((o) => hour == null || slotHour(o) === hour)
+        .sort((a, b) => (slotHour(a) ?? 99) - (slotHour(b) ?? 99) || String(a.order_ref).localeCompare(String(b.order_ref)));
+      if (!orders.length) {
+        res.status(404).json({ error: 'No orders for this date' });
+        return;
+      }
+      const buf = await generateBatchOrderBillsPdfBuffer(orders);
+      sendBillPdf(req, res, buf, 'ACR-Fresh-Bills-' + date + (hour != null ? '-slot' + hour : '') + '.pdf');
+    } catch (err) {
+      console.error('batch bills pdf failed', err);
+      res.status(500).json({ error: 'Could not build bills PDF' });
+    }
+  });
+
+  app.get("/admin/api/orders/:ref/bill.pdf", auth, async (req, res) => {
+    try {
+      const key = String(req.params.ref || '').trim();
+      let order = key ? await getDb().findOrderByRef(key) : null;
+      if (!order && /^\d+$/.test(key)) {
+        const all = await getDb().listOrders(5000);
+        order = all.find((o) => String(o.id) === key) || null;
+      }
+      if (!order) {
+        res.status(404).json({ error: 'Order not found' });
+        return;
+      }
+      const buf = await generateOrderBillPdfBuffer(order);
+      sendBillPdf(req, res, buf, 'ACR-Fresh-Bill-' + billFileName(orderNo(order)) + '.pdf');
+    } catch (err) {
+      console.error('bill pdf failed', err);
+      res.status(500).json({ error: 'Could not build bill PDF' });
     }
   });
 
