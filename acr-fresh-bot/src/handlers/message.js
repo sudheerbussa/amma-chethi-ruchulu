@@ -31,6 +31,7 @@ import { buildUpiPayUri, sendButtons, sendCtaUrl, sendFlow, sendList, sendLocati
 import { storefrontFreshUrl, storefrontHelpUrl } from '../storefront/link.js';
 import * as copy from '../copy.js';
 import { sendMenuPosters, sendViewMenuPosters, sendWelcomePosters } from '../posters.js';
+import { handlePriceListRequest, isPriceListRequest, sendWelcomePricePoster } from '../price-list.js';
 import { loadPosterAutoSettings } from '../poster-settings.js';
 import {
   captureReferralFromText,
@@ -1105,7 +1106,12 @@ async function beginMealOrdering(phone, _meal, serviceDay) {
 
   // Website only — no WhatsApp Flow / in-chat menu fallback
   // Item 4.2: returning customers (a previous non-cancelled order) also get "Reorder last order".
-  if (await offerReorderGreeting(phone)) return;
+  const reorderGreeting = await offerReorderGreeting(phone);
+  if (reorderGreeting) {
+    // Daily price-list poster right after the welcome greeting (6h cool-off per customer)
+    await sendWelcomePricePoster(phone);
+    return;
+  }
   try {
     const url = storefrontFreshUrl(phone);
     await sendCtaUrl(
@@ -1132,7 +1138,10 @@ async function beginMealOrdering(phone, _meal, serviceDay) {
       );
     }
   }
+  // Daily price-list poster right after the welcome / website order CTA (6h cool-off per customer)
+  await sendWelcomePricePoster(phone);
 }
+
 
 async function continueWithButtons(phone, _session) {
   await beginMealOrdering(phone, 'fresh');
@@ -2854,6 +2863,11 @@ export async function handleIncoming(msg) {
         await sendReorderLink(phone, lower !== 'order_website');
         return;
       }
+    }
+    // Explicit price / menu request → daily price-list poster (text list fallback), even in website-only mode
+    if (msg.kind !== 'location' && !location && isPriceListRequest(raw)) {
+      await handlePriceListRequest(phone);
+      return;
     }
     if (!websiteModeAllows(lower, session.state)) {
       await sendWebsiteOrderLink(phone);

@@ -55,7 +55,7 @@ export const MENU_DISHES = [
   { code: 'CAB', name: 'Cabbage', name_te: 'క్యాబేజీ', category: 'vegetables', meal: 'both', price_paise: 3000, unit: 'pc', active: true, note: 'Per piece · 300–600 g' },
   { code: 'CAU', name: 'Cauliflower', name_te: 'కాలీఫ్లవర్', category: 'vegetables', meal: 'both', price_paise: 4500, unit: 'pc', active: true, note: 'Per piece · 300–600 g' },
   { code: 'DRU', name: 'Drumstick', name_te: 'ములక్కాయ', category: 'vegetables', meal: 'both', price_paise: 7000, unit: 'pc', active: true, note: 'Per piece' },
-  { code: 'THO', name: 'Thotakura', name_te: 'తోటకూర', category: 'vegetables', meal: 'both', price_paise: 4000, unit: 'kg', sizes_kg: [0.25, 0.5], active: true },
+  { code: 'THO', name: 'Thotakura', name_te: 'తోటకూర', category: 'vegetables', meal: 'both', price_paise: 4000, unit: 'pc', active: true, note: 'Per bunch' },
   { code: 'GON', name: 'Gongura', name_te: 'గోంగూర', category: 'vegetables', meal: 'both', price_paise: 5000, unit: 'pc', active: true, note: 'Per bunch' },
   { code: 'COR', name: 'Coriander bunch', name_te: 'కొత్తిమీర కట్ట', category: 'vegetables', meal: 'both', price_paise: 2000, unit: 'pc', active: true, note: 'Per bunch' },
   { code: 'CUR', name: 'Curry leaves bunch', name_te: 'కరివేపాకు కట్ట', category: 'vegetables', meal: 'both', price_paise: 1500, unit: 'pc', active: true, note: 'Per bunch' },
