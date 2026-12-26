@@ -50,6 +50,8 @@ import {
   isStaleOrderingState,
   websiteModeAllows,
   websiteOrderingOnly,
+  freshPaused,
+  freshPausedMessage,
 } from '../website-only.js';
 import { notifyAdmins, formatUnpaidOrderAlert, orderPinLine } from '../ops-notify.js';
 import {
@@ -2647,6 +2649,10 @@ async function offerReorderGreeting(phone) {
 
 /** Item 4.2: send the signed website link; reorder=1 makes the shop load the last order into the cart. */
 async function sendReorderLink(phone, reorder) {
+  if (freshPaused()) {
+    await sendText(phone, freshPausedMessage());
+    return;
+  }
   const url = storefrontFreshUrl(phone) + (reorder ? '&reorder=1' : '');
   let body = reorder
     ? '🔁 *Reorder last order*\n\nకింది button నొక్కండి — మీ last order items cart లో add అవుతాయి (today prices). తర్వాత కొత్త items add చేయవచ్చు, quantity మార్చవచ్చు.'
@@ -2671,6 +2677,10 @@ async function sendReorderLink(phone, reorder) {
 /** Ordering lives on the website — one CTA with the signed link (wallet / phone prefill). */
 async function sendWebsiteOrderLink(phone) {
   await clearOrderingSession(getDb(), phone);
+  if (freshPaused()) {
+    await sendText(phone, freshPausedMessage());
+    return;
+  }
   await beginMealOrdering(phone, 'fresh');
 }
 
@@ -2834,6 +2844,18 @@ export async function handleIncoming(msg) {
     kind: msg.kind || 'text',
     image: msg.image || null,
   })) return;
+
+  // Temporary operations pause — keep status / pay / help / feedback / wallet; block new orders,
+  // order links, reorder buttons, welcome poster and price-list replies
+  if (freshPaused()) {
+    if (await tryHandleFeedbackReply({ phone, text: raw })) return;
+    if (websiteModeAllows(lower, session.state)) {
+      // fall through to status / HELP / PAID / COD / WALLET handlers below
+    } else {
+      await sendText(phone, freshPausedMessage());
+      return;
+    }
+  }
 
   // Referral code ("Hi SHYAM27") before name / greeting traps, which would swallow it
   if (

@@ -6,6 +6,7 @@ import { assessLocation } from '../location-review.js';
  */
 
 import { config } from '../config.js';
+import { freshPaused, FRESH_PAUSED_NOTICE } from '../website-only.js';
 import { getDb } from '../db.js';
 import {
   CATEGORIES,
@@ -427,7 +428,7 @@ export function mountStorefront(app) {
       const callDigits = supportCallDigits();
       const callDisplay = formatInPhoneDisplay(callDigits);
       const openSlots = await availableStorefrontSlots();
-      const orderingOpen = openSlots.length > 0;
+      const orderingOpen = !freshPaused() && openSlots.length > 0;
       const deliveryWindow = deliveryWindowsLabel();
       const minOrder = Number(await db.getMinOrderPaise(nowIst().isoDate)) || 0;
       let deliverySettings = null;
@@ -467,7 +468,9 @@ export function mountStorefront(app) {
         servingArea: { ...SERVING_AREA, max_km: Number(config.maxDeliveryKm) || 12 },
         checkout: true,
         razorpay: isRazorpayReady(),
-        notice: orderingOpen
+        notice: freshPaused()
+          ? FRESH_PAUSED_NOTICE
+          : orderingOpen
           ? 'Pick pack size → delivery hour → pay online.'
           : 'No delivery slots open right now — WhatsApp us or try later.',
       });
@@ -718,6 +721,10 @@ export function mountStorefront(app) {
   });
 
   app.post('/api/storefront/checkout', async (req, res) => {
+    if (freshPaused()) {
+      res.status(503).json({ ok: false, error: FRESH_PAUSED_NOTICE });
+      return;
+    }
     try {
       if (!allowCheckout(req)) {
         res.status(429).json({ ok: false, error: 'Too many checkout attempts. Try again later.' });

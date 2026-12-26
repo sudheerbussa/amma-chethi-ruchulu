@@ -68,6 +68,7 @@ app.get('/health', async (_req, res) => {
     env: config.nodeEnv,
     ist: nowIst().dayDateLabel,
     bypassCutoffs: config.bypassCutoffs,
+    freshPaused: config.freshPaused,
     kitchenHub: (() => { try { return kitchenCoords(); } catch { return null; } })(),
     maxDeliveryKm: config.maxDeliveryKm,
     lunchOpen: isLunchOpen(),

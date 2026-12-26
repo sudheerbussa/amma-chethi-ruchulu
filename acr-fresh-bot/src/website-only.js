@@ -40,3 +40,21 @@ export function websiteModeAllows(lower, state) {
 export function isStaleOrderingState(state) {
   return Boolean(state) && state !== 'idle' && !HELP_STATES.has(state);
 }
+
+/** Temporary ACR Fresh pause — set FRESH_PAUSED=1 in .env and restart. */
+export function freshPaused() {
+  return config.freshPaused === true;
+}
+
+/** Customer WhatsApp when ACR Fresh operations are paused. */
+export function freshPausedMessage() {
+  return (
+    `🙏 *ACR Fresh — Operations paused*\n\n` +
+    `ప్రస్తుతం మా operations pause లో ఉన్నాయి, ఇప్పుడు orders తీసుకోవడం లేదు. మళ్లీ మొదలైనప్పుడు మీకు తెలియజేస్తాం.\n\n` +
+    `Existing order కోసం *STATUS* type చేయండి.\n` +
+    `Help కావాలంటే *HELP*.`
+  );
+}
+
+/** Website notice when ACR Fresh operations are paused. */
+export const FRESH_PAUSED_NOTICE = 'Operations are paused — ACR Fresh orders will reopen soon.';

@@ -117,6 +117,8 @@ export const config = {
   bookableDays: Number(required('BOOKABLE_DAYS', '2')),
   /** WhatsApp sends the website link for every ordering intent (Flow / buttons off). */
   websiteOrderingOnly: truthyFlag(required('WEBSITE_ORDERING_ONLY', '1')),
+  /** Temporary pause: WhatsApp says operations paused; website checkout blocked. Admin / status / pay / help still work. */
+  freshPaused: truthyFlag(required('FRESH_PAUSED', '0')),
   upiId: required('UPI_ID', '8308354229@ybl'),
   upiPayeeName: required('UPI_PAYEE_NAME', 'LAKSHMI PENUMAKA'),
   upiQrPath: required('UPI_QR_PATH', './assets/upi-qr.jpeg'),
